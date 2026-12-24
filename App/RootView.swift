@@ -9,7 +9,7 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var app = app
-        ZStack(alignment: .bottom) {
+        ZStack {
             Color.appBackground.ignoresSafeArea()
             Group {
                 switch app.tab {
@@ -19,6 +19,8 @@ struct RootView: View {
                 }
             }
             .environment(\.zoomNamespace, zoom)
+        }
+        .overlay(alignment: .bottom) {
             Group {
                 if app.selecting { SelectionBar() } else { BottomBar() }
             }
@@ -68,7 +70,6 @@ struct RootView: View {
         }
         .onChange(of: app.tab) { _, newTab in
             app.endSelection()
-            app.tabsExpanded = false
             if newTab == .library { LibraryChromeState.shared.enterLibrary() }
         }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
@@ -86,11 +87,6 @@ struct RootView: View {
             app.privateUnlocked = false
             Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
             if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
-        }
-        .onChange(of: app.tabsExpanded) { _, open in
-            // wie bei Apple klappt die Leiste nach kurzer Zeit wieder zu
-            guard open else { return }
-            Task { try? await Task.sleep(for: .seconds(6)); withAnimation(BottomBar.motion) { app.tabsExpanded = false } }
         }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
@@ -233,15 +229,26 @@ final class SpringLoadWindow: NSObject, UIDropInteractionDelegate {
     }
 }
 
-/// Schwebende Glasleiste unten – in der Mediathek mit Jahre/Monate/Alle, sonst Tabs.
+/// Schwebende Glasleiste unten – ein einzelner, durchgehend morphender Liquid-Glass-Container
+/// (58×58 圆钮 ↔ 242×58 胶囊，等高零跳动，内容与容器采用非对称渐隐渐现时序，丝滑可打断).
 struct BottomBar: View {
-    /// Unified fluid motion curve across minimized-icon expand, scale-bar toggle, and tab switching.
-    static let motion = Animation.spring(duration: 0.36, bounce: 0.14)
+    static let barHeight: CGFloat = 58
+    static let expandedWidth: CGFloat = 242
+    static let expandMotion = Animation.spring(duration: 0.42, bounce: 0.12)
+    static let collapseMotion = Animation.spring(duration: 0.36, bounce: 0.0)
+    /// 保持兼容旧调用处：默认走无回弹的顺滑收起曲线。
+    static let motion = collapseMotion
+
     @Environment(AppModel.self) private var app
-    @Namespace private var ns
-    /// Federnde Tabs wie bei Apple (UITabBar springLoaded): gezogenes Foto kurz über dem Tab halten → Tab wechselt,
-    /// so landet ein Foto aus der Mediathek mit einem Finger auf einem Album in den Sammlungen.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Federnde Tabs wie bei Apple (UITabBar springLoaded): gezogenes Foto kurz über dem Tab halten → Tab wechselt.
     @State private var hovering: Tab?
+    @State private var capsuleExpanded = false
+    @State private var showTabContent = false
+    @State private var showMinimizedIcon = true
+    @State private var highlightedTab: Tab = .library
+    @State private var collapseTask: Task<Void, Never>?
+    @State private var idleTask: Task<Void, Never>?
 
     private var minimizedIcon: String {
         switch app.tab {
@@ -259,53 +266,165 @@ struct BottomBar: View {
         }
     }
 
+    private var currentWidth: CGFloat {
+        capsuleExpanded ? Self.expandedWidth : Self.barHeight
+    }
+
     var body: some View {
         let chrome = LibraryChromeState.shared
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                if !app.tabsExpanded {
-                    Button {
-                        withAnimation(Self.motion) { app.tabsExpanded = true }
-                    } label: {
-                        Image(systemName: minimizedIcon)
-                            .font(.system(size: 22, weight: .medium))
-                            .symbolRenderingMode(app.tab == .library ? .multicolor : .hierarchical)
-                            .foregroundStyle(.blue)
-                            .frame(width: 58, height: 58)
-                    }
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .glassEffectID("tab", in: ns)
-                    .glassEffectTransition(.matchedGeometry)
-                    .springLoaded(to: app.tab == .collections ? .library : .collections, hovering: $hovering)
-                    .accessibilityLabel(minimizedLabel)
-
-                    if app.tab == .library && chrome.bottomExpanded {
-                        ScaleSwitcher()
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                } else {
-                    TabSwitcher()
+                morphingTabCapsule
+                if !capsuleExpanded && app.tab == .library && chrome.bottomExpanded {
+                    ScaleSwitcher()
+                        .frame(height: Self.barHeight)
                         .glassEffect(.regular.interactive(), in: .capsule)
-                        .glassEffectID("tab", in: ns)
-                        .glassEffectTransition(.matchedGeometry)
-                        .springLoaded(to: app.tab == .library ? .collections : .library, hovering: $hovering)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.90, anchor: .leading)),
+                            removal: .opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.90, anchor: .leading))
+                        ))
+                } else {
                     Spacer(minLength: 0)
                 }
                 Button { app.showSearch = true } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: Self.barHeight, height: Self.barHeight)
+                        .contentShape(Circle())
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Suchen"))
             }
-            .animation(Self.motion, value: app.tabsExpanded)
-            .animation(Self.motion, value: chrome.bottomExpanded)
-            .animation(Self.motion, value: app.tab)
+            .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.06), value: chrome.bottomExpanded)
         }
+        .onAppear {
+            highlightedTab = app.tab
+            capsuleExpanded = app.tabsExpanded
+            showTabContent = app.tabsExpanded
+            showMinimizedIcon = !app.tabsExpanded
+        }
+        .onChange(of: app.tab) { _, t in
+            highlightedTab = t
+        }
+        .onChange(of: app.tabsExpanded) { _, expanded in
+            animate(expanded: expanded)
+        }
+    }
+
+    private var morphingTabCapsule: some View {
+        ZStack(alignment: .leading) {
+            TabSwitcher(selected: highlightedTab, onSelect: selectTab)
+                .frame(width: Self.expandedWidth, height: Self.barHeight)
+                .opacity(showTabContent ? 1 : 0)
+                .scaleEffect(showTabContent ? 1 : (reduceMotion ? 1 : 0.92), anchor: .leading)
+                .allowsHitTesting(capsuleExpanded)
+                .accessibilityHidden(!capsuleExpanded)
+
+            Button {
+                expandTabs()
+            } label: {
+                Image(systemName: minimizedIcon)
+                    .font(.system(size: 22, weight: .medium))
+                    .symbolRenderingMode(app.tab == .library ? .multicolor : .hierarchical)
+                    .foregroundStyle(.blue)
+                    .frame(width: Self.barHeight, height: Self.barHeight)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .opacity(showMinimizedIcon ? 1 : 0)
+            .scaleEffect(showMinimizedIcon ? 1 : (reduceMotion ? 1 : 0.72))
+            .allowsHitTesting(!capsuleExpanded)
+            .accessibilityLabel(minimizedLabel)
+            .accessibilityHidden(capsuleExpanded)
+        }
+        .frame(width: currentWidth, height: Self.barHeight, alignment: .leading)
+        .clipShape(Capsule())
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .springLoaded(to: app.tab == .collections ? .library : .collections, hovering: $hovering)
+    }
+
+    private func expandTabs() {
+        cancelTimers()
+        highlightedTab = app.tab
+        app.tabsExpanded = true
+        scheduleIdleCollapse()
+    }
+
+    private func selectTab(_ t: Tab) {
+        cancelTimers()
+        let changed = (app.tab != t)
+        if changed {
+            // 1. 先让选中胶囊在展开的导航栏内顺滑滑动到位
+            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.10)) {
+                highlightedTab = t
+            }
+            collapseTask = Task { @MainActor in
+                // 2. 等一拍让胶囊滑出并避免首帧页面挂载与胶囊动画争抢主线程
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled else { return }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) { app.tab = t }
+                // 3. 短暂视觉确认后再无回弹收拢胶囊
+                try? await Task.sleep(for: .milliseconds(190))
+                guard !Task.isCancelled else { return }
+                app.tabsExpanded = false
+            }
+        } else {
+            app.tabsExpanded = false
+        }
+    }
+
+    private func animate(expanded: Bool) {
+        guard expanded != capsuleExpanded else { return }
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.16)) {
+                capsuleExpanded = expanded
+                showTabContent = expanded
+                showMinimizedIcon = !expanded
+            }
+            return
+        }
+        if expanded {
+            // 展开：图标先快速退场 → 胶囊向右舒展 → 文字在空间足够时柔和淡入
+            withAnimation(.easeOut(duration: 0.13)) {
+                showMinimizedIcon = false
+            }
+            withAnimation(Self.expandMotion) {
+                capsuleExpanded = true
+            }
+            withAnimation(.easeOut(duration: 0.22).delay(0.08)) {
+                showTabContent = true
+            }
+            scheduleIdleCollapse()
+        } else {
+            // 收起：文字先快速退场（杜绝挤压裁剪）→ 胶囊无回弹平滑收拢 → 图标柔和浮现
+            cancelTimers()
+            withAnimation(.easeOut(duration: 0.09)) {
+                showTabContent = false
+            }
+            withAnimation(Self.collapseMotion) {
+                capsuleExpanded = false
+            }
+            withAnimation(.easeOut(duration: 0.20).delay(0.11)) {
+                showMinimizedIcon = true
+            }
+        }
+    }
+
+    private func scheduleIdleCollapse() {
+        idleTask?.cancel()
+        idleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, app.tabsExpanded else { return }
+            app.tabsExpanded = false
+        }
+    }
+
+    private func cancelTimers() {
+        collapseTask?.cancel(); collapseTask = nil
+        idleTask?.cancel(); idleTask = nil
     }
 }
 
@@ -347,31 +466,29 @@ private struct ScaleSwitcher: View {
 }
 
 private struct TabSwitcher: View {
-    @Environment(AppModel.self) private var app
+    let selected: Tab
+    let onSelect: (Tab) -> Void
     @Namespace private var sel
     var body: some View {
         HStack(spacing: 0) {
             item(.library, "photo.on.rectangle.angled", String(localized: "Mediathek"))
             item(.collections, "square.stack.fill", String(localized: "Sammlungen"))
-            item(.profile, "person.crop.circle", String(localized: "我的"))
+            item(.profile, "person.crop.circle.fill", String(localized: "我的"))
         }
         .padding(4)
     }
 
     private func item(_ t: Tab, _ icon: String, _ title: String) -> some View {
-        let on = app.tab == t
+        let on = selected == t
         return Button {
-            withAnimation(BottomBar.motion) {
-                app.tab = t
-                app.tabsExpanded = false
-            }
+            onSelect(t)
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 20, weight: .medium))
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(on ? Color.blue : Color.primary)
-            .frame(width: 78, height: 54)
+            .frame(width: 78, height: 50)
             .background {
                 if on { Capsule().fill(Color.primary.opacity(0.14)).matchedGeometryEffect(id: "tabsel", in: sel) }
             }
