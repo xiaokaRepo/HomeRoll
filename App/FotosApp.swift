@@ -55,7 +55,7 @@ enum AppInfo {
     }
 }
 
-enum Tab: Hashable { case library, collections }
+enum Tab: Hashable { case library, collections, profile }
 enum LibraryScale: String, CaseIterable, Identifiable {
     case years = "Jahre", months = "Monate", all = "Alle"
     var id: String { rawValue }

@@ -15,10 +15,10 @@ struct RootView: View {
                 switch app.tab {
                 case .library: LibraryView()
                 case .collections: CollectionsView()
+                case .profile: SettingsView(embedded: true)
                 }
             }
             .environment(\.zoomNamespace, zoom)
-            if app.tab == .library { BottomBlur() }
             Group {
                 if app.selecting { SelectionBar() } else { BottomBar() }
             }
@@ -83,7 +83,7 @@ struct RootView: View {
         .onChange(of: app.tabsExpanded) { _, open in
             // wie bei Apple klappt die Leiste nach kurzer Zeit wieder zu
             guard open else { return }
-            Task { try? await Task.sleep(for: .seconds(6)); withAnimation(.snappy) { app.tabsExpanded = false } }
+            Task { try? await Task.sleep(for: .seconds(6)); withAnimation(BottomBar.motion) { app.tabsExpanded = false } }
         }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
@@ -145,6 +145,7 @@ extension RootView {
         if app.showSearch { return "Suche" }
         if app.memory != nil { return "Rückblick" }
         if app.tab == .collections { return "Sammlungen" }
+        if app.tab == .profile { return "Profil" }
         return app.scale == .all ? "Mediathek \(app.columns) Spalten" : "Mediathek \(app.scale.rawValue)"
     }
 }
@@ -227,6 +228,8 @@ final class SpringLoadWindow: NSObject, UIDropInteractionDelegate {
 
 /// Schwebende Glasleiste unten – in der Mediathek mit Jahre/Monate/Alle, sonst Tabs.
 struct BottomBar: View {
+    /// Unified fluid motion curve across minimized-icon expand, scale-bar toggle, and tab switching.
+    static let motion = Animation.spring(duration: 0.36, bounce: 0.14)
     @Environment(AppModel.self) private var app
     @Namespace private var ns
     /// Federnde Tabs wie bei Apple (UITabBar springLoaded): gezogenes Foto kurz über dem Tab halten → Tab wechselt,
@@ -235,10 +238,12 @@ struct BottomBar: View {
 
     var body: some View {
         let chrome = LibraryChromeState.shared
-        GlassEffectContainer(spacing: 14) {
+        GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 if app.tab == .library && !app.tabsExpanded {
-                    Button { withAnimation(.snappy) { app.tabsExpanded = true } } label: {
+                    Button {
+                        withAnimation(Self.motion) { app.tabsExpanded = true }
+                    } label: {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 22, weight: .medium))
                             .symbolRenderingMode(.multicolor)
@@ -247,12 +252,13 @@ struct BottomBar: View {
                     }
                     .glassEffect(.regular.interactive(), in: .circle)
                     .glassEffectID("tab", in: ns)
+                    .glassEffectTransition(.matchedGeometry)
                     .springLoaded(to: .collections, hovering: $hovering)
 
                     if chrome.bottomExpanded {
                         ScaleSwitcher()
                             .glassEffect(.regular.interactive(), in: .capsule)
-                            .transition(.scale(scale: 0.72).combined(with: .opacity))
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -260,6 +266,7 @@ struct BottomBar: View {
                     TabSwitcher()
                         .glassEffect(.regular.interactive(), in: .capsule)
                         .glassEffectID("tab", in: ns)
+                        .glassEffectTransition(.matchedGeometry)
                         .springLoaded(to: app.tab == .library ? .collections : .library, hovering: $hovering)
                     Spacer(minLength: 0)
                 }
@@ -271,7 +278,9 @@ struct BottomBar: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
             }
-            .animation(.spring(duration: 0.32, bounce: 0.08), value: chrome.bottomExpanded)
+            .animation(Self.motion, value: app.tabsExpanded)
+            .animation(Self.motion, value: chrome.bottomExpanded)
+            .animation(Self.motion, value: app.tab)
         }
     }
 }
@@ -320,19 +329,25 @@ private struct TabSwitcher: View {
         HStack(spacing: 0) {
             item(.library, "photo.on.rectangle.angled", String(localized: "Mediathek"))
             item(.collections, "square.stack.fill", String(localized: "Sammlungen"))
+            item(.profile, "person.crop.circle", String(localized: "我的"))
         }
         .padding(4)
     }
 
     private func item(_ t: Tab, _ icon: String, _ title: String) -> some View {
         let on = app.tab == t
-        return Button { withAnimation(.snappy) { app.tab = t; app.tabsExpanded = false } } label: {
+        return Button {
+            withAnimation(BottomBar.motion) {
+                app.tab = t
+                app.tabsExpanded = false
+            }
+        } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 21, weight: .medium))
-                Text(title).font(.system(size: 11, weight: .medium))
+                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(on ? Color.blue : Color.primary)
-            .frame(width: 100, height: 54)
+            .frame(width: 78, height: 54)
             .background {
                 if on { Capsule().fill(Color.primary.opacity(0.14)).matchedGeometryEffect(id: "tabsel", in: sel) }
             }

@@ -224,31 +224,13 @@ struct CollectionsView: View {
                         .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                Menu {
-                    Section(model.userName) {
-                        Button(String(localized: "Backup"), systemImage: "arrow.triangle.2.circlepath.icloud") { showBackup = true }
-                        Button(String(localized: "Geteilte Mediathek"), systemImage: "person.2") { showShared = true }
-                        Button(String(localized: "Einstellungen", table: "Theme"), systemImage: "gearshape") { app.showSettings = true }
-                        Button(String(localized: "Aktualisieren"), systemImage: "arrow.clockwise") {
-                            Task { await model.load(); await timeline.reload(); await timeline.loadAll() }
-                        }
-                        // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen (wie im Mediathek-Menü)
-                        Button(String(localized: "Abmelden"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                            confirmSignOut = true
-                        }
-                    }
-                    // leere Abschnitte zeigt das Menü nicht an → als Textzeilen (nicht antippbar)
-                    Section {
-                        Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
-                        Text(verbatim: "HomeRoll \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
-                    }
+                Button {
+                    withAnimation(BottomBar.motion) { app.tab = .profile }
                 } label: {
                     UserAvatar(id: app.userID, name: model.userName, size: 46)
                 }
-                .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
-                    Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
-                    Button(String(localized: "Abbrechen"), role: .cancel) {}
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "我的"))
             }
         }
         .padding(.horizontal, 22)

@@ -194,7 +194,6 @@ struct LibraryHeader: View {
     let subtitle: String
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
-    @State private var confirmSignOut = false
 
     /// Wie Apple („2 Objekte synchronisieren …“): Backup bzw. fehlende Verbindung statt Datum.
     private var status: String? {
@@ -212,67 +211,73 @@ struct LibraryHeader: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "Mediathek"))
                     .font(.system(size: 34, weight: .bold))
+                    .lineLimit(1)
                 Text(app.filter != .all ? app.filter.title : status ?? subtitle)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .contentTransition(.numericText())
                     .animation(.default, value: subtitle)
             }
             .foregroundStyle(.primary)
-            .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
-            Spacer()
-            GlassEffectContainer {
-                HStack(spacing: 10) {
-                    if app.selecting {
-                        HStack(spacing: 0) {
-                            Menu { libraryMenu } label: {
-                                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(.primary).frame(width: 50, height: 46).contentShape(.rect)
+            .shadow(color: Color.appBackground.opacity(0.7), radius: 8)
+            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                if app.selecting {
+                    GlassEffectContainer {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 0) {
+                                Menu { libraryMenu } label: {
+                                    Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(.primary).frame(width: 46, height: 44).contentShape(.rect)
+                                }
+                                SelectionMenuButton()
                             }
-                            SelectionMenuButton()
+                            .padding(.horizontal, 4)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            Button { withAnimation(.snappy) { app.endSelection() } } label: {
+                                Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
+                            }
+                            .glassEffect(.regular.interactive(), in: .circle)
                         }
-                        .padding(.horizontal, 4)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        Button { withAnimation(.snappy) { app.endSelection() } } label: {
-                            Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
+                    }
+                } else {
+                    BackupStatusButton { app.showBackup = true }
+                    GlassEffectContainer {
+                        HStack(spacing: 8) {
+                            Menu { libraryMenu } label: {
+                                Image(systemName: "line.3.horizontal.decrease")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(app.libraryCustomized ? Color.black : Color.primary)
+                                    .frame(width: 44, height: 44)
+                                    .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
+                            }
+                            .glassEffect(.regular.interactive(), in: .circle)
+                            Button { withAnimation(.snappy) { app.selecting = true } } label: {
+                                Text(String(localized: "Auswählen"))
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 44)
+                            }
+                            .glassEffect(.regular.interactive(), in: .capsule)
                         }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                    } else {
-                        Menu { libraryMenu } label: {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(app.libraryCustomized ? Color.black : Color.primary)
-                                .frame(width: 46, height: 46)
-                                .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        Button { withAnimation(.snappy) { app.selecting = true } } label: {
-                            Text(String(localized: "Auswählen"))
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 18)
-                                .frame(height: 46)
-                        }
-                        .glassEffect(.regular.interactive(), in: .capsule)
                     }
                 }
             }
         }
         .padding(.horizontal, 20)
         .padding(.top, 2)
-        .padding(.bottom, 30)
+        .padding(.bottom, 16)
         .opacity(Double(progress))
         .offset(y: -(1 - progress) * 24)
         .allowsHitTesting(progress > 0.15)
-        .background(alignment: .top) { TopBlur(opacity: Double(progress)) }
-        // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen
-        .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
-            Button(String(localized: "Abbrechen"), role: .cancel) {}
-        }
     }
 
-    /// Aufbau wie das Fotos-Menü: Sortierung, Darstellungsoptionen, Filter.
+    /// Aufbau wie das Fotos-Menü: Sortierung, Darstellungsoptionen, Filter（设置/刷新/退出已统一收归个人中心）.
     @ViewBuilder private var libraryMenu: some View {
         @Bindable var app = app
         Picker(String(localized: "Sortierung"), selection: $app.sortByAdded) {
@@ -297,10 +302,6 @@ struct LibraryHeader: View {
             }
             .pickerStyle(.inline)
         } label: { Label(String(localized: "Filter"), systemImage: "line.3.horizontal.decrease.circle") }
-        Divider()
-        Button(String(localized: "Einstellungen", table: "Theme"), systemImage: "gearshape") { app.showSettings = true }
-        Button(String(localized: "Aktualisieren"), systemImage: "arrow.clockwise") { Task { await timeline.reload() } }
-        Button(String(localized: "Abmelden"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmSignOut = true }
     }
 
     private func step(_ dir: Int) {
@@ -310,36 +311,95 @@ struct LibraryHeader: View {
     }
 }
 
-/// Weicher Unschärfe-Verlauf hinter Kopfzeilen wie bei Apple: oben dicht, nach unten ausblendend.
-struct TopBlur: View {
-    var opacity: Double = 1
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
-                                             .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-            LinearGradient(colors: [Color.appBackground.opacity(0.7), Color.appBackground.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
+/// 首页顶部云端备份状态图标 + 待同步数量角标（点击进入备份与离线页）。
+private struct BackupStatusButton: View {
+    let action: () -> Void
+    private var engine: BackupEngine { BackupEngine.shared }
+
+    private var pendingCount: Int {
+        if engine.phase == .uploading, engine.total > 0 {
+            return max(0, engine.total - engine.finished)
         }
-        .opacity(opacity)
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
+        return max(0, engine.pending ?? 0)
+    }
+
+    private var badgeText: String? {
+        guard pendingCount > 0 else { return nil }
+        return pendingCount > 99 ? "99+" : "\(pendingCount)"
+    }
+
+    private var iconName: String {
+        if engine.paused { return "pause.circle" }
+        if !engine.enabled { return "icloud.slash" }
+        if Connectivity.shared.serverOffline { return "wifi.slash" }
+        switch engine.phase {
+        case .scanning, .uploading: return "arrow.triangle.2.circlepath.icloud"
+        case .failed: return "exclamationmark.icloud"
+        default: return pendingCount > 0 ? "icloud.and.arrow.up" : "checkmark.icloud"
+        }
+    }
+
+    private var iconColor: Color {
+        if engine.paused || !engine.enabled { return .secondary }
+        if Connectivity.shared.serverOffline { return .orange }
+        switch engine.phase {
+        case .scanning, .uploading: return .blue
+        case .failed: return .orange
+        default: return pendingCount > 0 ? .blue : .green
+        }
+    }
+
+    private var uploadProgress: Double? {
+        guard engine.phase == .uploading, engine.total > 0 else { return nil }
+        return min(1, max(0, Double(engine.finished) / Double(engine.total)))
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: action) {
+                ZStack {
+                    if let p = uploadProgress {
+                        Circle()
+                            .stroke(Color.blue.opacity(0.25), lineWidth: 2.5)
+                            .padding(3)
+                        Circle()
+                            .trim(from: 0, to: p)
+                            .stroke(Color.blue, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .padding(3)
+                    }
+                    Image(systemName: iconName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(iconColor)
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+            }
+            .glassEffect(.regular.interactive(), in: .circle)
+            if let badge = badgeText {
+                Text(badge)
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(Capsule().fill(Color.blue))
+                    .overlay(Capsule().stroke(Color.appBackground.opacity(0.8), lineWidth: 1.5))
+                    .offset(x: 6, y: -4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityLabel(pendingCount > 0 ? String(localized: "\(pendingCount) 张待同步") : String(localized: "云端备份状态"))
     }
 }
 
-/// Gegenstück unten: Verlauf hinter der schwebenden Leiste, damit Text darauf lesbar bleibt.
+/// 保持兼容：去掉模糊材质遮罩，顶部/底部不再产生滑动毛玻璃模糊层。
+struct TopBlur: View {
+    var opacity: Double = 1
+    var body: some View { Color.clear.allowsHitTesting(false) }
+}
+
 struct BottomBlur: View {
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.55),
-                                             .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
-            LinearGradient(colors: [.clear, Color.appBackground.opacity(0.35), Color.appBackground.opacity(0.75)], startPoint: .top, endPoint: .bottom)
-        }
-        .frame(height: 190)
-        .frame(maxHeight: .infinity, alignment: .bottom)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
+    var body: some View { Color.clear.allowsHitTesting(false) }
 }
 
 // MARK: - Alle
@@ -434,9 +494,9 @@ struct AllGrid: View {
                       case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
                       }
                   },
-                  footer: app.libraryCustomized ? nil : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }),
+                  footer: nil,
                   onDragStart: {
-                      if app.tabsExpanded { withAnimation(.snappy) { app.tabsExpanded = false } }
+                      if app.tabsExpanded { withAnimation(BottomBar.motion) { app.tabsExpanded = false } }
                       LibraryChromeState.shared.beginScroll()
                   },
                   onScrollDelta: { dy, atBottom, atTop in
