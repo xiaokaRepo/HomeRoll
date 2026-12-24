@@ -10,30 +10,32 @@ struct SelectionBar: View {
     private var ids: [String] { Array(app.selected) }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Menu {
-                Button(String(localized: "Datei senden"), systemImage: "doc") { Task { await ShareService.share(ids, app: app) } }
-                Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { app.sheet = .shareLink(ids) }
-                Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { app.sheet = .shareOptions(ids) }
-            } label: {
-                Image(systemName: "square.and.arrow.up").frame(width: 58, height: 58).contentShape(.rect)
-            } primaryAction: { Task { await ShareService.share(ids, app: app) } }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(ids.isEmpty)
-            Text(SelectionText.make(app.selected, timeline))
-                .font(.system(size: 17, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .shadow(color: Color.appBackground.opacity(0.5), radius: 6)
-            Button { confirmDelete = true } label: {
-                Image(systemName: "trash").frame(width: 58, height: 58).contentShape(.rect)
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Menu {
+                    Button(String(localized: "Datei senden"), systemImage: "doc") { Task { await ShareService.share(ids, app: app) } }
+                    Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { app.sheet = .shareLink(ids) }
+                    Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { app.sheet = .shareOptions(ids) }
+                } label: {
+                    Image(systemName: "square.and.arrow.up").frame(width: 58, height: 58).contentShape(.rect)
+                } primaryAction: { Task { await ShareService.share(ids, app: app) } }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .disabled(ids.isEmpty)
+                Text(SelectionText.make(app.selected, timeline))
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .shadow(color: Color.appBackground.opacity(0.5), radius: 6)
+                Button { confirmDelete = true } label: {
+                    Image(systemName: "trash").frame(width: 58, height: 58).contentShape(.rect)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .disabled(ids.isEmpty)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(ids.isEmpty)
         }
         .font(.system(size: 21, weight: .medium))
         .foregroundStyle(.primary)
         .buttonStyle(.plain)
-        .confirmationDialog("", isPresented: $confirmDelete) {
+        .confirmationDialog(SelectionText.deleteTitle(app.selected, timeline), isPresented: $confirmDelete, titleVisibility: .hidden) {
             Button(SelectionText.deleteTitle(app.selected, timeline), role: .destructive) {
                 AssetActions.delete(ids, timeline: timeline)
                 withAnimation(.snappy) { app.endSelection() }

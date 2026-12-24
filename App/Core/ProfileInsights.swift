@@ -234,9 +234,9 @@ struct CaptureHeatmapCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 HStack(spacing: 6) {
-                    Image(systemName: "flame.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.green)
+                    Image(systemName: "flame")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
                     Text("拍摄热力图")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -287,8 +287,8 @@ struct CaptureHeatmapCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture { loc in
                     let step = cellWidth + Self.cellSpacing
-                    let col = Int(loc.x / step)
-                    let row = Int(loc.y / step)
+                    let col = max(0, min(max(0, data.weeks - 1), Int(loc.x / step)))
+                    let row = max(0, min(Self.rows - 1, Int(loc.y / step)))
                     if let hit = data.days.first(where: { $0.column == col && $0.row == row }) {
                         withAnimation(.easeOut(duration: 0.16)) {
                             selected = (selected?.dayKey == hit.dayKey) ? nil : hit
@@ -313,6 +313,8 @@ struct CaptureHeatmapCard: View {
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("拍摄热力图，近 \(data.weeks) 周活跃 \(data.activeDays) 天，共 \(data.totalPhotos) 张")
     }
 
     private static func color(for count: Int) -> Color {
@@ -361,9 +363,9 @@ struct ServerStatusCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         HStack(spacing: 6) {
-                            Image(systemName: "internaldrive.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(storageTint(pct))
+                            Image(systemName: "internaldrive")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
                             Text("存储占用")
                                 .font(.subheadline.weight(.semibold))
                         }

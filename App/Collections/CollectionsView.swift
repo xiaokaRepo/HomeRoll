@@ -223,7 +223,7 @@ struct CollectionsView: View {
                     Button(String(localized: "Neu anordnen")) { reorder = true }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
+                        .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
             }

@@ -268,7 +268,7 @@ struct LibraryHeader: View {
                             Menu { libraryMenu } label: {
                                 Image(systemName: "line.3.horizontal.decrease")
                                     .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(app.libraryCustomized ? Color.black : Color.primary)
+                                    .foregroundStyle(app.libraryCustomized ? Color.white : Color.primary)
                                     .frame(width: 44, height: 44)
                                     .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
                             }
@@ -565,7 +565,7 @@ struct AllGrid: View {
                         .glassEffect(.regular.interactive(), in: .capsule)
                     }
                     .buttonStyle(.plain)
-                    .padding(.bottom, 118)
+                    .padding(.bottom, 74)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }

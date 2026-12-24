@@ -83,22 +83,19 @@ struct SettingsView: View {
                 // 2. 存储与离线
                 Section("存储与离线") {
                     SettingsNavRow(
-                        icon: "icloud.and.arrow.up.fill",
-                        tint: .blue,
+                        icon: "icloud.and.arrow.up",
                         title: String(localized: "Backup & Offline"),
                         value: backupSummary
                     ) { showBackup = true }
 
                     SettingsNavRow(
-                        icon: "person.2.fill",
-                        tint: .indigo,
+                        icon: "person.2",
                         title: String(localized: "Geteilte Mediathek")
                     ) { showShared = true }
 
                     HStack(spacing: 12) {
                         SettingsRowLabel(
-                            icon: "internaldrive.fill",
-                            tint: .gray,
+                            icon: "internaldrive",
                             title: String(localized: "Große Vorschauen höchstens")
                         )
                         Spacer(minLength: 8)
@@ -121,39 +118,36 @@ struct SettingsView: View {
                     } label: {
                         HStack(spacing: 12) {
                             SettingsRowLabel(
-                                icon: "trash.fill",
-                                tint: .red,
+                                icon: "trash",
                                 title: String(localized: "Offline-Speicher leeren"),
+                                tint: .red,
                                 titleColor: .red
                             )
                             Spacer(minLength: 8)
                             if cacheBytes > 0 {
-                                Text(ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file))
+                                Text(Self.formatBytes(cacheBytes))
                                     .font(.subheadline.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
 
                 // 3. 图库管理
                 Section("图库管理") {
                     SettingsNavRow(
-                        icon: "square.on.square.fill",
-                        tint: .teal,
+                        icon: "square.on.square",
                         title: String(localized: "Duplikate")
                     ) { showDuplicates = true }
 
                     SettingsNavRow(
-                        icon: "film.fill",
-                        tint: .purple,
+                        icon: "film",
                         title: String(localized: "Große Videos")
                     ) { showLargeVideos = true }
 
                     SettingsNavRow(
-                        icon: "lock.fill",
-                        tint: .gray,
+                        icon: "lock",
                         title: String(localized: "Gesperrter Ordner")
                     ) { showLocked = true }
                 }
@@ -163,7 +157,6 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         SettingsRowLabel(
                             icon: "circle.lefthalf.filled",
-                            tint: .indigo,
                             title: String(localized: "Erscheinungsbild", table: "Theme")
                         )
                         Spacer(minLength: 8)
@@ -182,42 +175,36 @@ struct SettingsView: View {
                     Toggle(isOn: $app.sortByAdded) {
                         SettingsRowLabel(
                             icon: "arrow.up.arrow.down",
-                            tint: .blue,
                             title: String(localized: "Nach zuletzt hinzugefügten Inhalten sortieren")
                         )
                     }
                     Toggle(isOn: $app.aspectGrid) {
                         SettingsRowLabel(
-                            icon: "aspectratio.fill",
-                            tint: .teal,
+                            icon: "aspectratio",
                             title: String(localized: "Seitenverhältnisraster")
                         )
                     }
                     Toggle(isOn: $app.autoplay) {
                         SettingsRowLabel(
-                            icon: "play.fill",
-                            tint: .green,
+                            icon: "play.square",
                             title: String(localized: "Videos & Live Photos automatisch abspielen")
                         )
                     }
                     Toggle(isOn: $app.alwaysOriginal) {
                         SettingsRowLabel(
-                            icon: "sun.max.fill",
-                            tint: .orange,
+                            icon: "sun.max",
                             title: String(localized: "Original immer anzeigen (HDR)")
                         )
                     }
                     Toggle(isOn: $app.showScreenshots) {
                         SettingsRowLabel(
                             icon: "camera.viewfinder",
-                            tint: .pink,
                             title: String(localized: "Bildschirmfotos")
                         )
                     }
                     Toggle(isOn: $app.showShared) {
                         SettingsRowLabel(
-                            icon: "person.2.crop.square.stack.fill",
-                            tint: .cyan,
+                            icon: "person.2.crop.square.stack",
                             title: String(localized: "Mit dir geteilt")
                         )
                     }
@@ -228,7 +215,6 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         SettingsRowLabel(
                             icon: "magnifyingglass",
-                            tint: .blue,
                             title: String(localized: "默认搜索模式")
                         )
                         Spacer(minLength: 8)
@@ -249,11 +235,11 @@ struct SettingsView: View {
                     } label: {
                         SettingsRowLabel(
                             icon: "clock.arrow.circlepath",
-                            tint: .orange,
                             title: String(localized: "清空搜索历史")
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 } header: {
                     Text(String(localized: "Suchen"))
                 }
@@ -263,7 +249,6 @@ struct SettingsView: View {
                     Toggle(isOn: $perfLogEnabled) {
                         SettingsRowLabel(
                             icon: "gauge.with.dots.needle.33percent",
-                            tint: .green,
                             title: String(localized: "Leistungsprotokoll")
                         )
                     }
@@ -276,7 +261,6 @@ struct SettingsView: View {
                         ShareLink(item: PerfLog.url) {
                             SettingsRowLabel(
                                 icon: "square.and.arrow.up",
-                                tint: .blue,
                                 title: String(localized: "Leistungsprotokoll teilen")
                             )
                         }
@@ -284,19 +268,19 @@ struct SettingsView: View {
                             PerfLog.clear()
                         } label: {
                             SettingsRowLabel(
-                                icon: "xmark.circle.fill",
-                                tint: .red,
+                                icon: "xmark.circle",
                                 title: String(localized: "Protokoll leeren"),
+                                tint: .red,
                                 titleColor: .red
                             )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
 
                     Toggle(isOn: $checkUpdates) {
                         SettingsRowLabel(
-                            icon: "arrow.down.circle.fill",
-                            tint: .blue,
+                            icon: "arrow.down.circle",
                             title: String(localized: "Auf neue Versionen hinweisen")
                         )
                     }
@@ -309,14 +293,14 @@ struct SettingsView: View {
                 // 7. 关于
                 Section("关于") {
                     HStack(spacing: 12) {
-                        SettingsRowLabel(icon: "info.circle.fill", tint: .gray, title: String(localized: "版本"))
+                        SettingsRowLabel(icon: "info.circle", title: String(localized: "版本"))
                         Spacer(minLength: 8)
                         Text(verbatim: "HomeRoll \(AppInfo.version)")
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     HStack(spacing: 12) {
-                        SettingsRowLabel(icon: "server.rack", tint: .gray, title: String(localized: "服务器"))
+                        SettingsRowLabel(icon: "server.rack", title: String(localized: "服务器"))
                         Spacer(minLength: 8)
                         Text(verbatim: ImmichClient.shared.baseURL?.scheme?.uppercased() ?? "-")
                             .font(.caption.weight(.semibold))
@@ -329,8 +313,12 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(16)
+            .contentMargins(.top, 4, for: .scrollContent)
             .contentMargins(.bottom, embedded ? 28 : 16, for: .scrollContent)
             .collapseTabsOnScroll(active: embedded)
+            .refreshable {
+                await refreshAll(showToast: false)
+            }
             .navigationTitle(embedded ? String(localized: "我的") : String(localized: "Einstellungen", table: "Theme"))
             .navigationBarTitleDisplayMode(embedded ? .large : .inline)
             .toolbar {
@@ -441,13 +429,27 @@ struct SettingsView: View {
                 )
                 Divider().frame(height: 24).opacity(0.5)
                 heroMetric(
-                    value: cacheBytes > 0
-                        ? ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file)
-                        : "0 MB",
+                    value: Self.formatBytes(cacheBytes),
                     label: "本地缓存"
                 )
             }
         }
+    }
+
+    private static func formatBytes(_ bytes: Int64) -> String {
+        bytes > 0 ? ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) : "0 MB"
+    }
+
+    private func refreshAll(showToast: Bool) async {
+        async let r1: Void = timeline.reload()
+        async let r2: Void = stats.load()
+        async let r3: Int64 = Task.detached {
+            Int64(OfflineStore.shared.bytes(.thumbnail) + OfflineStore.shared.bytes(.preview))
+        }.value
+        await r1; await r2
+        cacheBytes = await r3
+        stats.rebuildHeatmap(from: timeline.allLoaded)
+        if showToast { app.toast(String(localized: "已刷新图库")) }
     }
 
     private func heroMetric(value: String, label: String) -> some View {
@@ -469,20 +471,19 @@ struct SettingsView: View {
             guard !refreshing else { return }
             refreshing = true
             Task {
-                async let r1: Void = timeline.reload()
-                async let r2: Void = stats.load()
-                await r1; await r2
-                stats.rebuildHeatmap(from: timeline.allLoaded)
+                await refreshAll(showToast: true)
                 refreshing = false
-                app.toast(String(localized: "已刷新图库"))
             }
         } label: {
-            if refreshing {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: "arrow.clockwise")
-                    .fontWeight(.semibold)
+            Group {
+                if refreshing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .fontWeight(.semibold)
+                }
             }
+            .frame(width: 24, height: 24)
         }
         .accessibilityLabel(String(localized: "Aktualisieren"))
     }
@@ -499,32 +500,19 @@ struct SettingsView: View {
     }
 }
 
-/// iOS 系统设置风格的圆角彩色 SF Symbol 图标徽章。
-private struct SettingsIcon: View {
-    let name: String
-    let tint: Color
-
-    var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 29, height: 29)
-            .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(tint.gradient)
-            )
-    }
-}
-
+/// iOS 27 原生单色 SF Symbol 设置行标签（无彩色圆角底块，契合 Liquid Glass 风格）。
 private struct SettingsRowLabel: View {
     let icon: String
-    let tint: Color
     let title: String
+    var tint: Color = .primary
     var titleColor: Color = .primary
 
     var body: some View {
         HStack(spacing: 12) {
-            SettingsIcon(name: icon, tint: tint)
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(tint)
+                .frame(width: 24, alignment: .center)
             Text(title)
                 .foregroundStyle(titleColor)
                 .lineLimit(2)
@@ -534,7 +522,6 @@ private struct SettingsRowLabel: View {
 
 private struct SettingsNavRow: View {
     let icon: String
-    let tint: Color
     let title: String
     var value: String? = nil
     let action: () -> Void
@@ -542,7 +529,7 @@ private struct SettingsNavRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                SettingsRowLabel(icon: icon, tint: tint, title: title)
+                SettingsRowLabel(icon: icon, title: title)
                 Spacer(minLength: 8)
                 if let value, !value.isEmpty {
                     Text(value)
@@ -556,6 +543,5 @@ private struct SettingsNavRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 }
