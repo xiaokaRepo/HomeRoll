@@ -72,6 +72,20 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
     }
 
+    /// Zero-copy streamed upload for foreground active state (avoids writing a 2nd multipart file to flash).
+    func uploadStream(_ req: URLRequest, streamFactory: @escaping @Sendable () -> InputStream, meta: Meta) async throws -> ImmichClient.UploadResult {
+        let delegate = StreamUploadDelegate(localID: meta.localID, streamFactory: streamFactory)
+        let (data, resp) = try await foreground.data(for: req, delegate: delegate)
+        do { return try ImmichClient.shared.uploadResult(data, resp) } catch {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200..<300).contains(status), let sum = meta.checksum,
+               let id = try? await ImmichClient.shared.bulkUploadCheck(id: meta.localID, checksum: sum) {
+                return ImmichClient.UploadResult(id: id, status: "created")
+            }
+            throw error
+        }
+    }
+
     private func uploadNow(_ req: URLRequest, body: URL, meta: Meta) async throws -> ImmichClient.UploadResult {
         defer { try? FileManager.default.removeItem(atPath: meta.body) }
         let progress = UploadProgress(localID: meta.localID)
@@ -203,6 +217,27 @@ private final class ForegroundDelegate: NSObject, URLSessionTaskDelegate, @unche
 private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let localID: String
     init(localID: String) { self.localID = localID }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let p = Double(totalBytesSent) / Double(totalBytesExpectedToSend), id = localID
+        Task { @MainActor in
+            BackupEngine.shared.setProgress(id, p)
+        }
+    }
+}
+
+/// Delegate for zero-copy streamed foreground uploads (supplies progress + fresh stream on retry/redirect).
+private final class StreamUploadDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let localID: String
+    let streamFactory: @Sendable () -> InputStream
+    init(localID: String, streamFactory: @escaping @Sendable () -> InputStream) {
+        self.localID = localID
+        self.streamFactory = streamFactory
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping (InputStream?) -> Void) {
+        completionHandler(streamFactory())
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard totalBytesExpectedToSend > 0 else { return }
