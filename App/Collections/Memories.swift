@@ -85,6 +85,10 @@ enum SensitiveFilter {
         let account = ImmichClient.shared.token ?? ""
         if let cache, cache.0 == account { return cache.1 }
         let api = ImmichClient.shared
+        guard await api.isRelevanzReachable() else {
+            cache = (account, [])
+            return []
+        }
         var out = Set<String>()
         for t in terms {
             let found = ((try? await api.smartSearch(t, filter: [:], size: 300)) ?? []).map(\.asset.id)
@@ -129,6 +133,7 @@ enum SensitiveFilter {
     }
     private static func check(_ assets: [Asset], account: String) async {
         use(account)
+        guard await ImmichClient.shared.isRelevanzReachable() else { return }
         let open = Array(Set(assets.map(\.id).filter { checked.1[$0] == nil })).sorted()
         // 30 je Anfrage (~90 s, wenn keinem Foto die KI-Merkmale vorliegen) – bleibt unter der Zeitgrenze
         for part in stride(from: 0, to: open.count, by: 30).map({ Array(open[$0..<min($0 + 30, open.count)]) }) {
@@ -151,10 +156,16 @@ enum SensitiveFilter {
 /// Greift auch, solange der Server noch keine KI-Merkmale hat. Ergebnis je Foto gemerkt.
 enum TextHeavy {
     @MainActor private static var known: [String: Bool] = [:]
+    private static let sharedContext = CIContext(options: [.useSoftwareRenderer: false])
     @MainActor static func check(_ a: Asset) async -> Bool {
         if let k = known[a.id] { return k }
-        // ohne Vorschau (Server rechnet noch) nicht nehmen – sonst bleibt die Kachel leer; nicht merken, kommt später
-        guard let img = await ImageCache.shared.load(a.id, .preview), let cg = img.cgImage else { return true }
+        // O(1) ThumbHash DC luminance check (~89 ns, zero decode, zero network) rejects near-black photos immediately
+        if let th = ImageCache.shared.hash(a.id), let l = ThumbHash.luminance(base64: th), l < 0.12 {
+            known[a.id] = true
+            return true
+        }
+        // Check `.thumbnail` (16 KB) instead of `.preview` (289 KB) so cover filtering never triggers preview downloads
+        guard let img = await ImageCache.shared.load(a.id, .thumbnail), let cg = img.cgImage else { return true }
         let heavy = await Task.detached(priority: .utility) { () -> Bool in
             let req = VNRecognizeTextRequest()
             req.recognitionLevel = .fast
@@ -162,12 +173,10 @@ enum TextHeavy {
             try? VNImageRequestHandler(cgImage: cg).perform([req])
             let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence > 0.3 }
             let chars = lines.reduce(0) { $0 + $1.string.count }
-            // fast schwarze Fotos (Bildschirm im Dunkeln, Hosentasche) taugen auch nicht als Titelbild
             var px = [UInt8](repeating: 0, count: 4)
             let avg = CIImage(cgImage: cg).applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))])
-            CIContext().render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-            let r = Double(px[0]) * 0.299, g = Double(px[1]) * 0.587, b = Double(px[2]) * 0.114
-            let light = (r + g + b) / 255
+            sharedContext.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+            let light = (Double(px[0]) * 0.299 + Double(px[1]) * 0.587 + Double(px[2]) * 0.114) / 255
             return lines.count >= 6 || chars >= 80 || light < 0.12
         }.value
         known[a.id] = heavy

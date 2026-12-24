@@ -21,13 +21,27 @@ enum LiveMode: String, CaseIterable, Identifiable {
         }
     }
     private static let key = "liveModes"
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: String]?
+    private static func loadCache() -> [String: String] {
+        cacheLock.withLock {
+            if let cache { return cache }
+            let d = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+            cache = d
+            return d
+        }
+    }
     static func get(_ id: String) -> LiveMode {
-        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[id].flatMap(LiveMode.init) ?? .live
+        loadCache()[id].flatMap(LiveMode.init) ?? .live
     }
     static func set(_ m: LiveMode, for id: String) {
-        var d = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
-        d[id] = m == .live ? nil : m.rawValue
-        UserDefaults.standard.set(d, forKey: key)
+        let updated = cacheLock.withLock {
+            var d = cache ?? ((UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:])
+            d[id] = m == .live ? nil : m.rawValue
+            cache = d
+            return d
+        }
+        UserDefaults.standard.set(updated, forKey: key)
     }
 }
 

@@ -97,6 +97,7 @@ final class AppModel {
         ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
         // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher, Widget-Bilder (GitHub-Issue #8)
         OfflineSync.shared.stop(); OfflineStore.shared.clear(); ImageCache.shared.purge()
+        SearchMetadataCache.shared.reset(); SearchResultCache.shared.clear()
         if let w = WidgetSnapshot.folder { try? FileManager.default.removeItem(at: w) }
         FolderStore.shared.reset()   // gemerkte Ordner-Titelbilder gehören zum Konto
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("featured.cache.") {

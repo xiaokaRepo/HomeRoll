@@ -76,6 +76,7 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         baseURL = server
         self.token = token
         videoLock.withLock { videoFallback = [:]; realtimeHLS = nil }
+        resetRelevanzProbe()
     }
 
     // MARK: Anmeldung
@@ -220,6 +221,7 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         token = nil
         Keychain.set(nil, for: "accessToken")
         videoLock.withLock { videoFallback = [:]; realtimeHLS = nil }
+        resetRelevanzProbe()
         AppGroup.saveAccess(nil)
         // Bilder/Antworten des Kontos nicht auf dem Gerät lassen (bis 1 GB, GitHub-Issue #8)
         session.configuration.urlCache?.removeAllCachedResponses()
@@ -479,29 +481,64 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         return c.url
     }
 
+    private let relevanzLock = NSLock()
+    private var relevanzCache: (ok: Bool, checkedAt: Date)?
+    private func resetRelevanzProbe() { relevanzLock.withLock { relevanzCache = nil } }
+
+    /// Fast single-probe capability cache for optional `:2284` add-on (`server/relevanz.py`).
+    /// Prevents 10x dead CLIP searches + 8s/240s timeouts on every launch when the add-on is not deployed.
+    func isRelevanzReachable() async -> Bool {
+        if let c = relevanzLock.withLock({ relevanzCache }) {
+            let ttl: TimeInterval = c.ok ? 600 : 300
+            if Date().timeIntervalSince(c.checkedAt) < ttl { return c.ok }
+        }
+        guard let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else {
+            relevanzLock.withLock { relevanzCache = (false, Date()) }
+            return false
+        }
+        req.httpMethod = "POST"
+        req.timeoutInterval = 1.2
+        req.httpBody = json(["query": "", "ids": []] as [String: Any])
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var ok = false
+        if let (_, resp) = try? await session.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode {
+            ok = (200..<500).contains(code) && code != 404
+        }
+        relevanzLock.withLock { relevanzCache = (ok, Date()) }
+        return ok
+    }
+
     /// Welche KI-Treffer wirklich passen (Relevanz-Dienst auf Port 2284 neben Immich, siehe server/relevanz.py).
     /// nil = Dienst nicht erreichbar → App zeigt dann die ungeprüfte Liste.
     func relevant(_ query: String, ids: [String]) async -> Set<String>? {
-        guard !ids.isEmpty, let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else { return nil }
+        guard !ids.isEmpty, await isRelevanzReachable(),
+              let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else { return nil }
         req.httpMethod = "POST"; req.timeoutInterval = 8
         req.httpBody = json(["query": query, "ids": ids] as [String: Any])
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         struct R: Decodable { let keep: [String] }
         guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let r = try? decoder.decode(R.self, from: data) else { return nil }
+              let r = try? decoder.decode(R.self, from: data) else {
+            relevanzLock.withLock { relevanzCache = (false, Date()) }
+            return nil
+        }
         return Set(r.keep)
     }
 
     /// Heikle Fotos unter `ids` (Relevanz-Dienst rechnet fehlende KI-Merkmale selbst nach, ~3 s je Foto).
     /// nil = Dienst nicht erreichbar.
     func sensitive(_ ids: [String], queries: [String]) async -> Set<String>? {
-        guard !ids.isEmpty, let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else { return nil }
+        guard !ids.isEmpty, await isRelevanzReachable(),
+              let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else { return nil }
         req.httpMethod = "POST"; req.timeoutInterval = 240
         req.httpBody = json(["check": ids, "queries": queries] as [String: Any])
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         struct R: Decodable { let flagged: [String] }
         guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let r = try? decoder.decode(R.self, from: data) else { return nil }
+              let r = try? decoder.decode(R.self, from: data) else {
+            relevanzLock.withLock { relevanzCache = (false, Date()) }
+            return nil
+        }
         return Set(r.flagged)
     }
 
@@ -515,7 +552,8 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         var id: String { faceId }
     }
     func similarFaces(_ personId: String) async -> [FaceSuggestion]? {
-        guard let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else { return nil }
+        guard await isRelevanzReachable(),
+              let url = serviceURL("relevanz", port: 2284), var req = try? authorized(url) else { return nil }
         req.httpMethod = "POST"; req.timeoutInterval = 15
         req.httpBody = json(["personId": personId])
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

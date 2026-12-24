@@ -284,6 +284,18 @@ final class AssetCell: UICollectionViewCell {
         playerLayer = nil; looper = nil; playing = false
     }
 
+    private var a11yDate: Date = .distantPast
+    private var a11yIsVideo = false
+    private var a11yLocalOnly = false
+    override var accessibilityLabel: String? {
+        get {
+            (a11yIsVideo ? String(localized: "Video, ") : String(localized: "Foto, "))
+                + Fmt.dayLongMonthYear.string(from: a11yDate)
+                + (a11yLocalOnly ? String(localized: ", noch nicht gesichert") : "")
+        }
+        set {}
+    }
+
     func show(_ a: Asset, size: ImmichClient.Size, fit: Bool, selected: Bool?, highlighted: Bool, sharedFromOther: Bool, hidden: Bool = false) {
         let changed = id != a.id || self.size != size
         id = a.id; self.size = size
@@ -293,8 +305,7 @@ final class AssetCell: UICollectionViewCell {
         heart.isHidden = !a.isFavorite
         shared.isHidden = !sharedFromOther
         update(selected: selected, highlighted: highlighted, hidden: hidden)
-        accessibilityLabel = (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
-            + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
+        a11yDate = a.date; a11yIsVideo = a.isVideo; a11yLocalOnly = a.isLocalOnly
         updateCloud()
         if changed { loadImage() }
         setNeedsLayout()

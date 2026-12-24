@@ -4,6 +4,10 @@ import MapKit
 
 struct ViewerView: View {
     @State var assets: [Asset]
+    @State private var indexMap: [String: Int]
+    /// Window center for the sliding ±2 page pager (mounts ≤5 SwiftUI pages instead of 1,001).
+    @State private var windowCenter: Int
+    @State private var prefetchTask: Task<Void, Never>?
     let start: Int
     @State private var selection: String = ""
     @State private var chrome = true
@@ -35,7 +39,12 @@ struct ViewerView: View {
 
     init(assets: [Asset], start: Int, from: CGRect? = nil) {
         _assets = State(initialValue: assets)
+        var map: [String: Int] = [:]; map.reserveCapacity(assets.count)
+        for (i, a) in assets.enumerated() { map[a.id] = i }
+        _indexMap = State(initialValue: map)
         self.start = start
+        let safeStart = assets.indices.contains(start) ? start : 0
+        _windowCenter = State(initialValue: safeStart)
         _selection = State(initialValue: assets.indices.contains(start) ? assets[start].id : "")
         // wie in Fotos: das Foto fliegt aus seiner Kachel, das Raster dahinter bleibt unverändert (GitHub #63)
         if let from, assets.indices.contains(start),
@@ -48,7 +57,22 @@ struct ViewerView: View {
         _blackLevel = State(initialValue: 0)
     }
 
-    private var current: Asset? { assets.first { $0.id == selection } }
+    private var current: Asset? {
+        guard let i = indexMap[selection], i < assets.count else { return nil }
+        return assets[i]
+    }
+    private var windowAssets: ArraySlice<Asset> {
+        guard !assets.isEmpty else { return [] }
+        let lo = max(0, windowCenter - 2)
+        let hi = min(assets.count - 1, windowCenter + 2)
+        guard lo <= hi else { return [] }
+        return assets[lo...hi]
+    }
+    private func rebuildIndex() {
+        var map: [String: Int] = [:]; map.reserveCapacity(assets.count)
+        for (i, a) in assets.enumerated() { map[a.id] = i }
+        indexMap = map
+    }
 
     var body: some View {
         ZStack {
@@ -64,16 +88,15 @@ struct ViewerView: View {
                 }
                 .ignoresSafeArea()
             TabView(selection: $selection) {
-                ForEach(assets) { a in
+                ForEach(windowAssets) { a in
                     Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
                          live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
-                        // wie in Fotos: nur das aktuelle Foto folgt dem Finger und wird kleiner (GitHub #63)
-                        .scaleEffect(a.id == selection ? CGFloat(1) - dragProgress * 0.3 : CGFloat(1))
-                        .offset(a.id == selection ? drag : .zero)
                         .tag(a.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .scaleEffect(CGFloat(1) - dragProgress * 0.3)
+            .offset(drag)
             .ignoresSafeArea()
             .opacity(flyRect == nil ? shown : 0)
             .background(ViewerDismissGesture(changed: { drag = $0 }, ended: { t, v in
@@ -129,10 +152,13 @@ struct ViewerView: View {
         .onChange(of: editing != nil || showInfo || sheet != nil, initial: true) { _, busy in
             Orientation.set(busy ? .portrait : .allButUpsideDown)
         }
-        // Text/Objekte im Foto erkennen, sobald es gezeigt wird (VisionKit, auf dem iPhone)
+        // Text/Objekte im Foto erkennen, sobald es gezeigt wird (500ms verzögert, damit die Öffnen-Animation flüssig bleibt)
         .task(id: "\(selection)\(stripScrubbing)") {
             analysis.lookUp = false
-            if !stripScrubbing, let a = current { await analysis.analyze(a) }
+            guard !stripScrubbing, let a = current else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await analysis.analyze(a)
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($sheet)
@@ -193,11 +219,32 @@ struct ViewerView: View {
                       width: size.width, height: size.height)
     }
 
-    /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten.
+    /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten + ±2 Nachbarn vorladen.
     private func settled(_ id: String) {
         guard !id.isEmpty else { return }
+        if let i = indexMap[id], i != windowCenter { windowCenter = i }
         RecentStore.add(id, to: .recentlyViewed)
         if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
+        prefetchNeighbors(around: id)
+    }
+
+    private func prefetchNeighbors(around id: String) {
+        prefetchTask?.cancel()
+        guard let i = indexMap[id], !Connectivity.shared.serverOffline else { return }
+        let neighbors = [i + 1, i - 1, i + 2, i - 2]
+            .filter { $0 >= 0 && $0 < assets.count }
+            .map { assets[$0] }
+            .filter { $0.isImage }
+            .map(\.id)
+        guard !neighbors.isEmpty else { return }
+        prefetchTask = Task(priority: .utility) {
+            for nid in neighbors {
+                if Task.isCancelled { return }
+                if ImageCache.shared.get("\(nid)-preview") == nil {
+                    _ = await ImageCache.shared.load(nid, .preview)
+                }
+            }
+        }
     }
 
     private func topBar(_ a: Asset) -> some View {
@@ -375,7 +422,7 @@ struct ViewerView: View {
     }
 
     private func toggleFavorite(_ a: Asset) {
-        guard let i = assets.firstIndex(of: a) else { return }
+        guard let i = indexMap[a.id], i < assets.count else { return }
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
         Task { try? await ImmichClient.shared.setFavorite(a.id, b.isFavorite) }
@@ -383,8 +430,9 @@ struct ViewerView: View {
 
     /// Nach dem Bearbeiten: gleiche ID (Server-Zuschnitt) oder neue bearbeitete Fassung.
     private func replace(_ old: Asset, with new: Asset) {
-        guard let i = assets.firstIndex(where: { $0.id == old.id }) else { return }
+        guard let i = indexMap[old.id], i < assets.count else { return }
         assets[i] = new
+        rebuildIndex()
         selection = new.id
         Task { await timeline.reload() }
     }
@@ -397,10 +445,13 @@ struct ViewerView: View {
 
     /// Nach Löschen/Ausblenden zum nächsten Objekt springen.
     private func removeLocal(_ a: Asset) {
-        guard let i = assets.firstIndex(where: { $0.id == a.id }) else { return }
+        guard let i = indexMap[a.id], i < assets.count else { return }
         assets.remove(at: i)
+        rebuildIndex()
         if assets.isEmpty { fadeOut(); return }
-        selection = assets[min(i, assets.count - 1)].id
+        let next = min(i, assets.count - 1)
+        windowCenter = next
+        selection = assets[next].id
     }
 }
 
@@ -466,8 +517,13 @@ final class OriginalImages {
         }.value
     }
 
-    func load(_ id: String) async -> UIImage? {
-        if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
+    func load(_ id: String, maxEdge: CGFloat = 4096) async -> UIImage? {
+        if let hit = cache.first(where: { $0.0 == id })?.1 {
+            // Re-decode full 4096 only when zooming in beyond the cached screen-sized bitmap
+            if maxEdge <= 2700 || max(hit.size.width * hit.scale, hit.size.height * hit.scale) >= maxEdge * 0.9 {
+                return hit
+            }
+        }
         if Connectivity.shared.serverOffline { return nil }
         let t = running[id] ?? Task {
             guard let url = ImmichClient.shared.originalURL(id), let data = try? await ImmichClient.shared.data(url) else { return nil }
@@ -482,7 +538,7 @@ final class OriginalImages {
                 c.prefersHighDynamicRange = true            // Gain-Map/HDR erhalten
                 #endif
                 c.preparesImagesForDisplay = true
-                c.preferredThumbnailSize = CGSize(width: 4096, height: 4096)
+                c.preferredThumbnailSize = CGSize(width: maxEdge, height: maxEdge)
                 return UIImageReader(configuration: c).image(data: data)
             }.value
         }
@@ -543,12 +599,13 @@ private struct ZoomableImage: View {
             try? await Task.sleep(for: .seconds(3))
             if vitality != nil { withAnimation(.easeOut(duration: 0.3)) { vitality = nil } }
         }
-        .task(id: "\(analysis != nil)\(app.alwaysOriginal || scale > 1.01)") {
-            // nur das gerade gezeigte Foto, kurz verzögert (beim schnellen Wischen nichts laden);
-            // „Original immer anzeigen“ aus → erst beim Hineinzoomen (Immichs Vorschau ist ohne HDR)
-            guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01 else { return }
-            try? await Task.sleep(for: .milliseconds(app.alwaysOriginal ? 200 : 0))
-            guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id) else { return }
+        .task(id: "\(analysis != nil)\(app.alwaysOriginal || scale > 1.05)") {
+            // Ungezoomt nur bis Bildschirmauflösung laden (spart ~60% Speicher), beim Hineinzoomen volle 4096px
+            let zoomed = scale > 1.05
+            guard analysis != nil, (full == nil || zoomed), app.alwaysOriginal || zoomed else { return }
+            let screenEdge: CGFloat = zoomed ? 4096 : 2622
+            if !zoomed { try? await Task.sleep(for: .milliseconds(450)) }
+            guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id, maxEdge: screenEdge) else { return }
             withAnimation(.easeOut(duration: 0.2)) { full = img; spatialAvailable = asset.isImage && !asset.isLivePhoto || OriginalImages.shared.hasDepth(asset.id) }
         }
         .overlay(alignment: .topTrailing) {

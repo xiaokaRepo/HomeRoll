@@ -111,14 +111,13 @@ struct SearchView: View {
         .task {
             mode = app.searchMode
             focused = true
-            async let c = try? ImmichClient.shared.cities()
-            async let p = try? ImmichClient.shared.people()
+            let meta = SearchMetadataCache.shared
+            if meta.hasData {
+                cities = meta.cities; people = meta.people; countries = meta.countries; markers = meta.markers
+            }
             async let m: Void = model.reloadAlbums()
-            async let co = try? ImmichClient.shared.suggestions("country")
-            cities = await c ?? []
-            people = (await p ?? []).filter { !$0.name.isEmpty }
-            countries = await co ?? []
-            markers = (try? await ImmichClient.shared.mapMarkers()) ?? []
+            await meta.refreshIfNeeded(version: timeline.version)
+            cities = meta.cities; people = meta.people; countries = meta.countries; markers = meta.markers
             await m
             // Siri/Kurzbefehl „Fotos suchen“ hat einen Begriff mitgebracht
             if let q = app.pendingQuery { query = q; app.pendingQuery = nil }
@@ -127,8 +126,12 @@ struct SearchView: View {
         .onChange(of: trimmed) { _, q in places.query(q) }
         .task(id: key) {
             guard active else { result = SearchResult(); resultKey = ""; return }
+            let cacheKey = "\(timeline.version)#\(key)"
+            if let cached = SearchResultCache.shared.get(cacheKey) {
+                result = cached; resultKey = key; return
+            }
             let hasCJK = trimmed.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
-            let waitMs = (trimmed.count < 3 && !hasCJK && tokens.isEmpty) ? 650 : 320
+            let waitMs = (trimmed.count < 3 && !hasCJK && tokens.isEmpty) ? 350 : 120
             try? await Task.sleep(for: .milliseconds(waitMs))
             if Task.isCancelled { return }
             await run()
@@ -285,7 +288,7 @@ struct SearchView: View {
         // (nur Orte mit Fotos im Umkreis, jeder Name einmal)
         var names = Set(out.map { $0.title.lowercased() })
         for r in places.results where names.insert(r.name.lowercased()).inserted {
-            if markers.contains(where: { PlaceCompleter.distanceKm(r.lat, r.lon, $0.lat, $0.lon) <= r.km }) {
+            if SearchMetadataCache.shared.hasMarkerNear(lat: r.lat, lon: r.lon, km: r.km) {
                 out.append(.area(name: r.name, lat: r.lat, lon: r.lon, km: r.km))
             }
         }
@@ -507,6 +510,7 @@ struct SearchView: View {
         }
         guard k == key else { return }   // inzwischen weitergetippt
         result = r; resultKey = k
+        SearchResultCache.shared.set("\(timeline.version)#\(k)", r)
     }
 
     /// Nächste Seite einer großen Filtersuche anhängen (Idee „Load more“ aus dem Fork vands2013).
@@ -649,15 +653,27 @@ struct SearchPlan {
             r.next = page?.next; r.filter = filter
             return r
         }
-        var seen = Set<String>()
-        if mode != .smart {
-            var ocrFilter = filter; ocrFilter["ocr"] = ["matches": freeText]
-            r.text = ((try? await api.search(filter: ocrFilter, size: mode == .ocr ? 200 : 60)) ?? []).map(\.asset)
-            seen = Set(r.text.map(\.id))
-        }
-        guard mode != .ocr, smart else { return r }
-        // Die KI-Suche sortiert nach Ähnlichkeit und liefert immer etwas – bei Text-Treffern nur die nächsten zeigen.
-        let found = ((try? await api.smartSearch(freeText, filter: filter, size: 200)) ?? []).map(\.asset)
+        // Run OCR metadata search and CLIP smart search concurrently on MainActor (cuts latency roughly in half in `.all` mode)
+        let runOCR = mode != .smart
+        let runSmart = mode != .ocr && smart
+        var ocrFilter = filter
+        if runOCR { ocrFilter["ocr"] = ["matches": freeText] }
+        let ocrSize = mode == .ocr ? 200 : 60
+        let localFilter = filter
+        let ocrCopy = ocrFilter
+        let q = freeText
+        let ocrTask: Task<[AssetDTO], Never>? = runOCR ? Task { @MainActor in
+            ((try? await api.search(filter: ocrCopy, size: ocrSize)) ?? [])
+        } : nil
+        let smartTask: Task<[AssetDTO], Never>? = runSmart ? Task { @MainActor in
+            ((try? await api.smartSearch(q, filter: localFilter, size: 200)) ?? [])
+        } : nil
+        let ocrRes = await ocrTask?.value ?? []
+        let foundDTOs = await smartTask?.value ?? []
+        if runOCR { r.text = ocrRes.map(\.asset) }
+        guard runSmart else { return r }
+        let seen = Set(r.text.map(\.id))
+        let found = foundDTOs.map(\.asset)
         // Nur echte Treffer zeigen (wie Apple „Keine Treffer“), Dienst weg → wie bisher begrenzt
         if let keep = await api.relevant(freeText, ids: found.map(\.id)) {
             r.photos = found.filter { keep.contains($0.id) && !seen.contains($0.id) }
@@ -665,6 +681,97 @@ struct SearchPlan {
             r.photos = Array(found.filter { !seen.contains($0.id) }.prefix(r.text.isEmpty ? 150 : 30))
         }
         return r
+    }
+}
+
+/// Session-scoped metadata cache with a 0.1° x 0.1° spatial hash grid for O(1) map-marker proximity lookups.
+@MainActor final class SearchMetadataCache {
+    static let shared = SearchMetadataCache()
+    private(set) var cities: [AssetDTO] = []
+    private(set) var people: [PersonDTO] = []
+    private(set) var countries: [String] = []
+    private(set) var markers: [MapMarkerDTO] = []
+    private(set) var hasData = false
+    private var loadedVersion = -1
+    private var loadedAccount = ""
+    /// 0.1° (~11 km) spatial hash buckets for O(1) proximity tests
+    private var grid: [Int64: [MapMarkerDTO]] = [:]
+
+    private static func cellKey(_ lat: Int, _ lon: Int) -> Int64 {
+        (Int64(lat) << 32) ^ Int64(UInt32(bitPattern: Int32(lon)))
+    }
+
+    func reset() {
+        cities = []; people = []; countries = []; markers = []; grid = [:]
+        hasData = false; loadedVersion = -1; loadedAccount = ""
+    }
+
+    func refreshIfNeeded(version: Int) async {
+        let acct = ImmichClient.shared.token ?? ""
+        if hasData, loadedAccount == acct, loadedVersion == version { return }
+        async let c = try? ImmichClient.shared.cities()
+        async let p = try? ImmichClient.shared.people()
+        async let co = try? ImmichClient.shared.suggestions("country")
+        async let mk = try? ImmichClient.shared.mapMarkers()
+        let (rc, rp, rco, rmk) = await (c, p, co, mk)
+        if let rc { cities = rc }
+        if let rp { people = rp.filter { !$0.name.isEmpty } }
+        if let rco { countries = rco }
+        if let rmk {
+            markers = rmk
+            var g: [Int64: [MapMarkerDTO]] = [:]
+            for m in rmk {
+                let k = Self.cellKey(Int(floor(m.lat * 10)), Int(floor(m.lon * 10)))
+                g[k, default: []].append(m)
+            }
+            grid = g
+        }
+        hasData = true
+        loadedVersion = version
+        loadedAccount = acct
+    }
+
+    func hasMarkerNear(lat: Double, lon: Double, km: Double) -> Bool {
+        guard !grid.isEmpty else { return false }
+        let latSpan = Int(ceil(km / 11.0)) + 1
+        let cosLat = max(0.1, abs(cos(lat * .pi / 180)))
+        let lonSpan = min(1800, Int(ceil(km / (11.0 * cosLat))) + 1)
+        if latSpan * lonSpan > 400 {
+            return markers.contains { PlaceCompleter.distanceKm(lat, lon, $0.lat, $0.lon) <= km }
+        }
+        let cy = Int(floor(lat * 10)), cx = Int(floor(lon * 10))
+        for dy in -latSpan...latSpan {
+            for dx in -lonSpan...lonSpan {
+                if let bucket = grid[Self.cellKey(cy + dy, cx + dx)],
+                   bucket.contains(where: { PlaceCompleter.distanceKm(lat, lon, $0.lat, $0.lon) <= km }) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+}
+
+/// 32-entry in-memory LRU cache for search results (0 ms mode switching & backspacing).
+@MainActor final class SearchResultCache {
+    static let shared = SearchResultCache()
+    private var entries: [String: SearchResult] = [:]
+    private var order: [String] = []
+    private let limit = 32
+    func clear() { entries.removeAll(); order.removeAll() }
+    func get(_ key: String) -> SearchResult? {
+        guard let v = entries[key] else { return nil }
+        if let i = order.firstIndex(of: key) { order.remove(at: i); order.append(key) }
+        return v
+    }
+    func set(_ key: String, _ value: SearchResult) {
+        if entries[key] == nil {
+            order.append(key)
+            if order.count > limit, let old = order.first { order.removeFirst(); entries.removeValue(forKey: old) }
+        } else if let i = order.firstIndex(of: key) {
+            order.remove(at: i); order.append(key)
+        }
+        entries[key] = value
     }
 }
 

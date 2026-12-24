@@ -565,7 +565,7 @@ struct SmallCard: View {
     @Environment(\.cardSide) private var side
     var body: some View {
         ZStack {
-            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
+            if let assetID { AssetThumb(id: assetID, size: .thumbnail) } else { Color.appFill }
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))

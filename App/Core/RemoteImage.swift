@@ -141,7 +141,8 @@ final class ImageCache: @unchecked Sendable {
                 if !self.isMissing(id), let url = ImmichClient.shared.thumbnailURL(id, size),
                    let data = try? await ImmichClient.shared.data(url) {
                     if let k = self.kind(size), OfflineSync.enabledFlag { OfflineStore.shared.store(k, id, data) }
-                    guard let ready = await Task.detached(priority: .userInitiated, operation: { Self.decode(data) }).value else { return nil }
+                    let maxPx = size == .thumbnail ? 400 : size == .preview ? 1440 : 0
+                    guard let ready = await Task.detached(priority: .userInitiated, operation: { Self.decode(data, maxPixelSize: maxPx) }).value else { return nil }
                     self.set(key, ready)
                     return ready
                 }
@@ -213,14 +214,16 @@ final class ImageCache: @unchecked Sendable {
     /// dann dekodierte der Hauptthread beim Anzeigen (Profiler: VP8 auf dem Main-Thread).
     /// (`CGImageSourceCreateImageAtIndex` + ShouldCacheImmediately entpackt WebP trotzdem erst beim Zeichnen –
     /// die Thumbnail-Funktion liefert immer ein fertiges Bitmap, hier in Originalgröße.)
-    nonisolated static func decode(_ data: Data) -> UIImage? {
+    nonisolated static func decode(_ data: Data, maxPixelSize: Int = 0) -> UIImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return UIImage(data: data) }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let w = props?[kCGImagePropertyPixelWidth] as? Int ?? 0, h = props?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let natural = max(w, h, 1)
+        let target = maxPixelSize > 0 ? min(natural, maxPixelSize) : natural
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                      kCGImageSourceShouldCacheImmediately: true,
                                      kCGImageSourceCreateThumbnailWithTransform: true,
-                                     kCGImageSourceThumbnailMaxPixelSize: max(w, h, 1)]
+                                     kCGImageSourceThumbnailMaxPixelSize: target]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return UIImage(data: data) }
         return UIImage(cgImage: cg)
     }
@@ -230,9 +233,10 @@ final class ImageCache: @unchecked Sendable {
         let key = "\(id)-\(size.rawValue)"
         if let i = get(key) { return i }
         guard let k = kind(size) else { return nil }
+        let maxPx = size == .thumbnail ? 400 : size == .preview ? 1440 : 0
         let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
             guard let d = OfflineStore.shared.data(k, id) else { return nil }
-            return ImageCache.decode(d)
+            return ImageCache.decode(d, maxPixelSize: maxPx)
         }.value
         if let img { set(key, img) }
         return img
@@ -256,11 +260,12 @@ struct AssetThumb: View {
     @State private var reload = 0
 
     var body: some View {
+        let shown = image ?? ImageCache.shared.get("\(id)-\(size.rawValue)")
         Rectangle()
             .fill(Color.appFill)
             .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
+                if let shown {
+                    Image(uiImage: shown).resizable().scaledToFill()
                         .transition(.opacity)
                 } else if let blur {
                     Image(uiImage: blur).resizable().interpolation(.medium).scaledToFill()
@@ -320,7 +325,7 @@ final class ThumbPrefetcher {
         pump()
     }
     private func pump() {
-        while running.count < 6, !queue.isEmpty {
+        while running.count < 12, !queue.isEmpty {
             let (id, size) = queue.removeFirst()
             running[id] = Task {
                 _ = await ImageCache.shared.load(id, size)
