@@ -117,6 +117,25 @@ private extension View {
     }
 }
 
+extension View {
+    /// 滚动时收起底部悬浮导航栏（用于合集与个人中心，保持与图库一致的 iOS 27 交互）。
+    func collapseTabsOnScroll(active: Bool = true) -> some View {
+        modifier(CollapseTabsOnScrollModifier(active: active))
+    }
+}
+
+private struct CollapseTabsOnScrollModifier: ViewModifier {
+    let active: Bool
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.onScrollPhaseChange { _, phase in
+            guard active, (phase == .interacting || phase == .decelerating), app.tabsExpanded else { return }
+            withAnimation(BottomBar.motion) { app.tabsExpanded = false }
+        }
+    }
+}
+
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
@@ -731,7 +750,7 @@ struct MonthsList: View {
                 ForEach(timeline.buckets) { b in
                     MonthRow(bucket: b, subtitle: $subtitle).id(b.timeBucket).plainRow()
                 }
-                Color.clear.frame(height: 100).id("ende").plainRow()
+                Color.clear.frame(height: 76).id("ende").plainRow()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -859,7 +878,7 @@ struct YearsList: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 100)
+            .padding(.bottom, 76)
         }
         .defaultScrollAnchor(.bottom)
         .scrollIndicators(.hidden)

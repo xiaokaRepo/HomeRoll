@@ -57,6 +57,13 @@ struct RootView: View {
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
+            if let startTab = ProcessInfo.processInfo.environment["FOTOS_START_TAB"] {
+                switch startTab {
+                case "collections": app.tab = .collections; app.tabsExpanded = false
+                case "profile": app.tab = .profile; app.tabsExpanded = false
+                default: break
+                }
+            }
             #endif
         }
         .onChange(of: app.tab) { _, newTab in
@@ -236,26 +243,43 @@ struct BottomBar: View {
     /// so landet ein Foto aus der Mediathek mit einem Finger auf einem Album in den Sammlungen.
     @State private var hovering: Tab?
 
+    private var minimizedIcon: String {
+        switch app.tab {
+        case .library: "photo.on.rectangle.angled"
+        case .collections: "square.stack.fill"
+        case .profile: "person.crop.circle.fill"
+        }
+    }
+
+    private var minimizedLabel: String {
+        switch app.tab {
+        case .library: String(localized: "Mediathek")
+        case .collections: String(localized: "Sammlungen")
+        case .profile: String(localized: "我的")
+        }
+    }
+
     var body: some View {
         let chrome = LibraryChromeState.shared
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                if app.tab == .library && !app.tabsExpanded {
+                if !app.tabsExpanded {
                     Button {
                         withAnimation(Self.motion) { app.tabsExpanded = true }
                     } label: {
-                        Image(systemName: "photo.on.rectangle.angled")
+                        Image(systemName: minimizedIcon)
                             .font(.system(size: 22, weight: .medium))
-                            .symbolRenderingMode(.multicolor)
+                            .symbolRenderingMode(app.tab == .library ? .multicolor : .hierarchical)
                             .foregroundStyle(.blue)
                             .frame(width: 58, height: 58)
                     }
                     .glassEffect(.regular.interactive(), in: .circle)
                     .glassEffectID("tab", in: ns)
                     .glassEffectTransition(.matchedGeometry)
-                    .springLoaded(to: .collections, hovering: $hovering)
+                    .springLoaded(to: app.tab == .collections ? .library : .collections, hovering: $hovering)
+                    .accessibilityLabel(minimizedLabel)
 
-                    if chrome.bottomExpanded {
+                    if app.tab == .library && chrome.bottomExpanded {
                         ScaleSwitcher()
                             .glassEffect(.regular.interactive(), in: .capsule)
                             .transition(.opacity.combined(with: .scale(scale: 0.85)))

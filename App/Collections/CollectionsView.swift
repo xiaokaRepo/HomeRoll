@@ -130,9 +130,10 @@ struct CollectionsView: View {
                     Color.clear.frame(height: 64)
                     ForEach(order, id: \.self) { sec in sectionView(sec) }
                 }
-                .padding(.bottom, 120)
+                .padding(.bottom, 76)
             }
             .scrollIndicators(.hidden)
+            .collapseTabsOnScroll()
             .background(Color.appBackground)
             .overlay(alignment: .top) {
                 header.padding(.bottom, 26).background(alignment: .top) { TopBlur() }
@@ -224,13 +225,6 @@ struct CollectionsView: View {
                         .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                Button {
-                    withAnimation(BottomBar.motion) { app.tab = .profile }
-                } label: {
-                    UserAvatar(id: app.userID, name: model.userName, size: 46)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "我的"))
             }
         }
         .padding(.horizontal, 22)
