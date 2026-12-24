@@ -243,9 +243,7 @@ struct CollectionsView: View {
                         Text(verbatim: "HomeRoll \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
                     }
                 } label: {
-                    Circle().fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 46, height: 46)
-                        .overlay { Text(String(model.userName.prefix(1))).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white) }
+                    UserAvatar(id: app.userID, name: model.userName, size: 46)
                 }
                 .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
                     Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }

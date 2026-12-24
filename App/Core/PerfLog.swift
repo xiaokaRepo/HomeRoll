@@ -14,7 +14,16 @@ enum PerfLog {
     nonisolated(unsafe) private static var screen = "Start"
     nonisolated(unsafe) private static var activity = ""
 
+    /// Standardmäßig aus, damit kein Hintergrund-Wächter-Thread läuft und Akku spart (in den Einstellungen aktivierbar).
+    static var enabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "diagnostics.perfLog") }
+        set { UserDefaults.standard.set(newValue, forKey: "diagnostics.perfLog") }
+    }
+    nonisolated(unsafe) private static var started = false
+
     @MainActor static func start() {
+        guard enabled, !started else { return }
+        started = true
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         _ = t0
         trim()
@@ -22,10 +31,10 @@ enum PerfLog {
         let version = "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
         var sys = utsname(); uname(&sys)
         let model = withUnsafeBytes(of: &sys.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        write("=== Start \(Date().formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "de_DE")))) · \(model) · iOS \(UIDevice.current.systemVersion) · App \(version) ===")
+        write("=== Start \(Date().formatted(.dateTime.day().month().hour().minute().locale(.autoupdatingCurrent))) · \(model) · iOS \(UIDevice.current.systemVersion) · App \(version) ===")
         Thread.detachNewThread {
             Thread.current.name = "Hänger-Wächter"
-            while true {
+            while enabled {
                 let sem = DispatchSemaphore(value: 0)
                 let start = Date()
                 DispatchQueue.main.async { sem.signal() }
@@ -37,11 +46,12 @@ enum PerfLog {
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
+            started = false
         }
     }
 
-    static func setScreen(_ s: String) { screen = s }
-    static func mark(_ s: String) { line(s) }
+    static func setScreen(_ s: String) { if enabled { screen = s } }
+    static func mark(_ s: String) { if enabled { line(s) } }
 
     private static func line(_ s: String) {
         let ctx = activity.isEmpty ? screen : "\(screen), \(activity)"

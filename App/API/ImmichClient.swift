@@ -847,6 +847,7 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         try? url("assets/\(id)/original", query: ["edited": edited ? "true" : "false"])
     }
     func personThumbURL(_ id: String) -> URL? { try? url("people/\(id)/thumbnail") }
+    func profileImageURL(_ id: String) -> URL? { id.isEmpty ? nil : try? url("users/\(id)/profile-image") }
 
     func data(_ url: URL) async throws -> Data {
         let (d, resp): (Data, URLResponse)

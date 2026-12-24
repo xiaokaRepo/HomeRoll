@@ -12,7 +12,7 @@ final class UpdateCheck {
     private static let source = URL(string: "https://raw.githubusercontent.com/silentprovider423/HomeRoll/main/sidestore.json")!
 
     static var enabled: Bool {
-        get { UserDefaults.standard.object(forKey: "updates.check") as? Bool ?? true }
+        get { UserDefaults.standard.bool(forKey: "updates.check") }
         set { UserDefaults.standard.set(newValue, forKey: "updates.check") }
     }
 

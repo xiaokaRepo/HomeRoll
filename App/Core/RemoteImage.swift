@@ -314,6 +314,41 @@ final class ThumbPrefetcher {
     }
 }
 
+/// 用户头像：优先加载 Immich 的自定义头像（/api/users/{id}/profile-image），失败或未设置时回退到渐变首字母圆。
+struct UserAvatar: View {
+    let id: String
+    let name: String
+    var size: CGFloat = 46
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .overlay {
+                        Text(String((name.isEmpty ? "?" : name).prefix(1)).uppercased())
+                            .font(.system(size: size * 0.43, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: id) {
+            guard !id.isEmpty else { image = nil; return }
+            let key = "user-avatar-\(id)"
+            if let c = ImageCache.shared.get(key) { image = c; return }
+            guard let url = ImmichClient.shared.profileImageURL(id),
+                  let d = try? await ImmichClient.shared.data(url),
+                  let img = UIImage(data: d) else { return }
+            ImageCache.shared.set(key, img)
+            image = img
+        }
+    }
+}
+
 /// Personen-Bild (rundes/abgerundetes Gesicht).
 struct PersonThumb: View {
     let id: String

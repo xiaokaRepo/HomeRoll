@@ -1,6 +1,19 @@
 import SwiftUI
 import MapKit
 
+/// 搜索范围：全部（OCR + 智能画面）、仅文字 OCR、仅智能画面
+enum SearchMode: String, CaseIterable, Identifiable {
+    case all, ocr, smart
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: String(localized: "Alle")
+        case .ocr: String(localized: "文字 OCR")
+        case .smart: String(localized: "智能画面")
+        }
+    }
+}
+
 /// Ein Suchbaustein, der wie bei Apple als Kärtchen ins Suchfeld wandert und sich kombinieren lässt.
 enum SearchToken: Hashable, Identifiable {
     case person(id: String, name: String)
@@ -61,6 +74,7 @@ struct SearchView: View {
     @State private var markers: [MapMarkerDTO] = []
     @State private var model = CollectionsModel()
     @State private var tab = 0                  // 0 = Fotos, 1 = Sammlungen
+    @State private var mode: SearchMode = .all
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var sheet: ActionSheet?
@@ -75,7 +89,7 @@ struct SearchView: View {
     }
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
     private var active: Bool { !trimmed.isEmpty || !tokens.isEmpty }
-    private var key: String { tokens.map(\.title).joined(separator: "|") + "#" + trimmed }
+    private var key: String { tokens.map(\.title).joined(separator: "|") + "#" + mode.rawValue + "#" + trimmed }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -95,6 +109,7 @@ struct SearchView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task {
+            mode = app.searchMode
             focused = true
             async let c = try? ImmichClient.shared.cities()
             async let p = try? ImmichClient.shared.people()
@@ -112,7 +127,9 @@ struct SearchView: View {
         .onChange(of: trimmed) { _, q in places.query(q) }
         .task(id: key) {
             guard active else { result = SearchResult(); resultKey = ""; return }
-            try? await Task.sleep(for: .milliseconds(trimmed.count < 3 && tokens.isEmpty ? 650 : 380))
+            let hasCJK = trimmed.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
+            let waitMs = (trimmed.count < 3 && !hasCJK && tokens.isEmpty) ? 650 : 320
+            try? await Task.sleep(for: .milliseconds(waitMs))
             if Task.isCancelled { return }
             await run()
         }
@@ -334,6 +351,14 @@ struct SearchView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 20)
 
+            if tab == 0 && !trimmed.isEmpty {
+                Picker("", selection: $mode) {
+                    ForEach(SearchMode.allCases) { m in Text(m.title).tag(m) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+            }
+
             if tab == 0 {
                 if !result.text.isEmpty {
                     heading(String(localized: "Text in Fotos"))
@@ -465,7 +490,9 @@ struct SearchView: View {
         var plan = await SearchPlan.make(trimmed, cities: cities.compactMap { $0.exifInfo?.city }, people: people, forced: nil,
                                          countries: countries)
         await plan.apply(tokens)
-        var r = await plan.execute(smart: trimmed.count >= 3 || plan.freeText.count >= 3)
+        let textToCheck = plan.freeText.isEmpty ? trimmed : plan.freeText
+        let hasCJK = textToCheck.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
+        var r = await plan.execute(smart: textToCheck.count >= 3 || (hasCJK && !textToCheck.isEmpty), mode: mode)
         // Kartenort: nur Fotos im Umkreis (Immich-Suche kennt keinen Umkreis → über die Kartenpunkte)
         for case .area(_, let lat, let lon, let km) in tokens {
             let near = Set(markers.filter { PlaceCompleter.distanceKm(lat, lon, $0.lat, $0.lon) <= km }.map(\.id))
@@ -512,9 +539,18 @@ struct SearchPlan {
     var freeText = ""
 
     private static let months: [String: Int] = [
-        "januar": 1, "jan": 1, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3, "april": 4, "apr": 4, "mai": 5,
-        "juni": 6, "jun": 6, "juli": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
-        "oktober": 10, "okt": 10, "november": 11, "nov": 11, "dezember": 12, "dez": 12]
+        "januar": 1, "january": 1, "jan": 1, "一月": 1, "1月": 1,
+        "februar": 2, "february": 2, "feb": 2, "二月": 2, "2月": 2,
+        "märz": 3, "maerz": 3, "mär": 3, "march": 3, "mar": 3, "三月": 3, "3月": 3,
+        "april": 4, "apr": 4, "四月": 4, "4月": 4,
+        "mai": 5, "may": 5, "五月": 5, "5月": 5,
+        "juni": 6, "june": 6, "jun": 6, "六月": 6, "6月": 6,
+        "juli": 7, "july": 7, "jul": 7, "七月": 7, "7月": 7,
+        "august": 8, "aug": 8, "八月": 8, "8月": 8,
+        "september": 9, "sep": 9, "sept": 9, "九月": 9, "9月": 9,
+        "oktober": 10, "october": 10, "okt": 10, "oct": 10, "十月": 10, "10月": 10,
+        "november": 11, "nov": 11, "十一月": 11, "11月": 11,
+        "dezember": 12, "december": 12, "dez": 12, "dec": 12, "十二月": 12, "12月": 12]
 
     static func make(_ q: String, cities: [String], people: [PersonDTO], forced: Category?, countries: [String] = []) async -> SearchPlan {
         var p = SearchPlan()
@@ -604,7 +640,7 @@ struct SearchPlan {
     }
 
     /// smart = false: nur Texterkennung + Dateiname (bei 1–2 Buchstaben liefert die KI-Suche nur Zufall).
-    func execute(smart: Bool = true) async -> SearchResult {
+    func execute(smart: Bool = true, mode: SearchMode = .all) async -> SearchResult {
         let api = ImmichClient.shared
         var r = SearchResult(labels: labels)
         if freeText.isEmpty {
@@ -613,10 +649,13 @@ struct SearchPlan {
             r.next = page?.next; r.filter = filter
             return r
         }
-        var ocrFilter = filter; ocrFilter["ocr"] = ["matches": freeText]
-        r.text = ((try? await api.search(filter: ocrFilter, size: 60)) ?? []).map(\.asset)
-        let seen = Set(r.text.map(\.id))
-        guard smart else { return r }
+        var seen = Set<String>()
+        if mode != .smart {
+            var ocrFilter = filter; ocrFilter["ocr"] = ["matches": freeText]
+            r.text = ((try? await api.search(filter: ocrFilter, size: mode == .ocr ? 200 : 60)) ?? []).map(\.asset)
+            seen = Set(r.text.map(\.id))
+        }
+        guard mode != .ocr, smart else { return r }
         // Die KI-Suche sortiert nach Ähnlichkeit und liefert immer etwas – bei Text-Treffern nur die nächsten zeigen.
         let found = ((try? await api.smartSearch(freeText, filter: filter, size: 200)) ?? []).map(\.asset)
         // Nur echte Treffer zeigen (wie Apple „Keine Treffer“), Dienst weg → wie bisher begrenzt

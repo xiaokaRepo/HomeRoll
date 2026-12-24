@@ -158,6 +158,9 @@ final class AppModel {
     var showScreenshots = UserDefaults.standard.object(forKey: "lib.showShots") as? Bool ?? true { didSet { save() } }
     var showShared = UserDefaults.standard.object(forKey: "lib.showShared") as? Bool ?? true { didSet { save() } }
     var columns = GridZoom.normalized(UserDefaults.standard.object(forKey: "lib.columns") as? Int ?? 3) { didSet { save() } }
+    var searchMode = SearchMode(rawValue: UserDefaults.standard.string(forKey: "search.defaultMode") ?? "") ?? .all {
+        didSet { UserDefaults.standard.set(searchMode.rawValue, forKey: "search.defaultMode") }
+    }
     var libraryCustomized: Bool { sortByAdded || filter != .all || !showScreenshots || !showShared }
     private func save() {
         let d = UserDefaults.standard
