@@ -750,13 +750,13 @@ struct MonthsList: View {
                 ForEach(timeline.buckets) { b in
                     MonthRow(bucket: b, subtitle: $subtitle).id(b.timeBucket).plainRow()
                 }
-                Color.clear.frame(height: 76).id("ende").plainRow()
+                Color.clear.frame(height: 16).id("ende").plainRow()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .scrollIndicators(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea()
             .libraryScrollChrome(active: app.scale == .months,
                                  locked: app.selecting || app.filter != .all || Connectivity.shared.serverOffline)
             .task { await arrive(proxy, first: true) }
@@ -878,11 +878,11 @@ struct YearsList: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 76)
+            .padding(.bottom, 16)
         }
         .defaultScrollAnchor(.bottom)
         .scrollIndicators(.hidden)
-        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea()
         .libraryScrollChrome(active: app.scale == .years,
                              locked: app.selecting || app.filter != .all || Connectivity.shared.serverOffline)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

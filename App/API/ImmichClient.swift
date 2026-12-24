@@ -418,6 +418,22 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         return (s.images, s.videos)
     }
 
+    func serverStorage() async -> ServerStorageDTO? {
+        try? await request("server/storage")
+    }
+
+    func serverStatistics() async -> ServerStatisticsDTO? {
+        try? await request("server/statistics")
+    }
+
+    func serverAbout() async -> ServerAboutDTO? {
+        try? await request("server/about")
+    }
+
+    func serverJobs() async -> [String: JobStatusDTO]? {
+        try? await request("jobs")
+    }
+
     /// Metadaten-Suche mit dem neuen Filter-Objekt (v3.2+), blättert über `nextCursor` bis `size`.
     @MainActor func search(filter: [String: Any], size: Int = 250, order: String = "desc") async throws -> [AssetDTO] {
         try await searchPage(filter: filter, size: size, order: order).items

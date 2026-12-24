@@ -496,10 +496,10 @@ struct PhotoGrid: UIViewRepresentable {
         if old.autoplay != autoplay { c.updateAutoplay() }
         if let footer, let h = c.footerHost { h.rootView = footer }
         let safeBottom = v.window?.safeAreaInsets.bottom ?? 34
-        let bottom = c.footerHost != nil ? (96 + safeBottom + footerHeight + 6) : (safeBottom + 8)
+        let bottom = c.footerHost != nil ? (96 + safeBottom + footerHeight + 6) : 0
         if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
-            v.verticalScrollIndicatorInsets = v.contentInset
+            v.verticalScrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: safeBottom, right: 0)
         }
         let sameIDs = old.items.count == items.count && old.items.first?.id == items.first?.id && old.items.last?.id == items.last?.id
         if columns != c.columns {

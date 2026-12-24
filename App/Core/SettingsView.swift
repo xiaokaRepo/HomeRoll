@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var confirmClearCache = false
     @State private var confirmClearSearch = false
     @State private var cacheBytes: Int64 = 0
+    @State private var stats = ProfileStatsModel()
 
     private var serverHostText: String {
         guard let url = ImmichClient.shared.baseURL else { return String(localized: "Nicht angemeldet") }
@@ -54,10 +55,29 @@ struct SettingsView: View {
         @Bindable var sync = sync
         NavigationStack {
             List {
-                // 1. 账户名片
+                // 1. 账户名片（含照片/视频/缓存核心指标）
                 Section {
                     accountHeroCard
-                        .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))
+                }
+
+                // 1.5 拍摄日期热力图 & 服务器资源/任务状态
+                if !stats.heatmap.days.isEmpty {
+                    Section {
+                        CaptureHeatmapCard(data: stats.heatmap)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                    }
+                }
+
+                if stats.storage != nil || !stats.workers.isEmpty {
+                    Section {
+                        ServerStatusCard(
+                            storage: stats.storage,
+                            serverStats: stats.serverStats,
+                            workers: stats.workers
+                        )
+                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                    }
                 }
 
                 // 2. 存储与离线
@@ -308,8 +328,8 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(20)
-            .contentMargins(.bottom, embedded ? 80 : 20, for: .scrollContent)
+            .listSectionSpacing(16)
+            .contentMargins(.bottom, embedded ? 28 : 16, for: .scrollContent)
             .collapseTabsOnScroll(active: embedded)
             .navigationTitle(embedded ? String(localized: "我的") : String(localized: "Einstellungen", table: "Theme"))
             .navigationBarTitleDisplayMode(embedded ? .large : .inline)
@@ -332,9 +352,20 @@ struct SettingsView: View {
                 NavigationStack { LockGate(title: Category.lockedFolder.title) { LockedFolderScreen() } }
             }
             .task {
-                cacheBytes = await Task.detached {
+                stats.rebuildHeatmap(from: timeline.allLoaded)
+                async let loadStats: Void = stats.load()
+                async let loadCache: Int64 = Task.detached {
                     Int64(OfflineStore.shared.bytes(.thumbnail) + OfflineStore.shared.bytes(.preview))
                 }.value
+                cacheBytes = await loadCache
+                await loadStats
+                if timeline.allLoaded.count < timeline.totalCount {
+                    await timeline.loadAll()
+                }
+                stats.rebuildHeatmap(from: timeline.allLoaded)
+            }
+            .onChange(of: timeline.version) { _, _ in
+                stats.rebuildHeatmap(from: timeline.allLoaded)
             }
             .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button(String(localized: "Abmelden"), role: .destructive) {
@@ -366,32 +397,71 @@ struct SettingsView: View {
     }
 
     private var accountHeroCard: some View {
-        HStack(spacing: 16) {
-            UserAvatar(id: app.userID, name: app.userName, size: 60)
-                .overlay(Circle().stroke(Color.primary.opacity(0.08), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(app.userName.isEmpty ? "HomeRoll" : app.userName)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 7, height: 7)
-                    Text(serverHostText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                UserAvatar(id: app.userID, name: app.userName, size: 58)
+                    .overlay(Circle().stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(app.userName.isEmpty ? "HomeRoll" : app.userName)
+                        .font(.title3.weight(.semibold))
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 7, height: 7)
+                        Text(serverHostText)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let v = stats.serverVersion, !v.isEmpty {
+                            Text(verbatim: v)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
+                    }
                 }
-                if timeline.totalCount > 0 {
-                    Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+
+            Divider().opacity(0.6)
+
+            HStack(spacing: 0) {
+                heroMetric(
+                    value: (stats.assetStats?.images ?? timeline.totalCount).formatted(),
+                    label: "照片"
+                )
+                Divider().frame(height: 24).opacity(0.5)
+                heroMetric(
+                    value: (stats.assetStats?.videos ?? 0).formatted(),
+                    label: "视频"
+                )
+                Divider().frame(height: 24).opacity(0.5)
+                heroMetric(
+                    value: cacheBytes > 0
+                        ? ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file)
+                        : "0 MB",
+                    label: "本地缓存"
+                )
+            }
         }
+    }
+
+    private func heroMetric(value: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(verbatim: value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var refreshToolbarButton: some View {
@@ -399,7 +469,10 @@ struct SettingsView: View {
             guard !refreshing else { return }
             refreshing = true
             Task {
-                await timeline.reload()
+                async let r1: Void = timeline.reload()
+                async let r2: Void = stats.load()
+                await r1; await r2
+                stats.rebuildHeatmap(from: timeline.allLoaded)
                 refreshing = false
                 app.toast(String(localized: "已刷新图库"))
             }

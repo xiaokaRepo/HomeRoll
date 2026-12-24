@@ -130,9 +130,10 @@ struct CollectionsView: View {
                     Color.clear.frame(height: 64)
                     ForEach(order, id: \.self) { sec in sectionView(sec) }
                 }
-                .padding(.bottom, 76)
+                .padding(.bottom, 20)
             }
             .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: .bottom)
             .collapseTabsOnScroll()
             .background(Color.appBackground)
             .overlay(alignment: .top) {
