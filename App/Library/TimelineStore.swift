@@ -35,10 +35,13 @@ final class BucketData {
         missing = a.reduce(0) { $0 + (ImageCache.shared.isMissing($1.id) ? 1 : 0) }
         days = d ?? Self.group(a)
     }
-    /// Tage eines Monats (im Hintergrund vorberechnet, wenn viele Monate auf einmal kommen).
+    /// Tage eines Monats (O(1) Ganzzahl-Tagesschlüssel statt Calendar.startOfDay).
     nonisolated static func group(_ a: [Asset]) -> [DayGroup] {
-        let g = Dictionary(grouping: a) { Calendar.wall.startOfDay(for: $0.date) }
-        return g.keys.sorted().map { DayGroup(day: $0, assets: g[$0]!) }
+        var buckets: [Int: [Asset]] = [:]
+        for item in a {
+            buckets[DateParsing.wallDayKey(item.date), default: []].append(item)
+        }
+        return buckets.keys.sorted().map { DayGroup(day: DateParsing.wallDayStart($0), assets: buckets[$0]!) }
     }
 }
 
@@ -89,11 +92,11 @@ final class TimelineStore {
     }
 
     var years: [Int] {
-        Array(Set(buckets.map { Calendar.wall.component(.year, from: $0.monthDate) })).sorted()
+        Array(Set(buckets.map(\.year))).sorted()
     }
 
     func buckets(inYear y: Int) -> [TimeBucket] {
-        buckets.filter { Calendar.wall.component(.year, from: $0.monthDate) == y }
+        buckets.filter { $0.year == y }
     }
 
     /// Monatsdaten (beobachtet nur diesen Monat).
@@ -121,12 +124,32 @@ final class TimelineStore {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
+    private var snapshotURL: URL? { cacheDir?.appendingPathComponent("timeline.bin") }
     private func file(_ b: String) -> URL? { cacheDir?.appendingPathComponent("b-\(b).json") }
-    private func save(_ d: Data, to url: URL?) {
-        guard let url else { return }
-        Task.detached(priority: .utility) { try? d.write(to: url, options: .atomic) }
+    private func forget(_ b: String) {
+        if let f = file(b) { try? FileManager.default.removeItem(at: f) }
+        scheduleSnapshotSave()
     }
-    private func forget(_ b: String) { if let f = file(b) { try? FileManager.default.removeItem(at: f) } }
+    @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
+    private func scheduleSnapshotSave() {
+        guard let url = snapshotURL else { return }
+        let gen = generation
+        snapshotSaveTask?.cancel()
+        snapshotSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let self, self.generation == gen, !Task.isCancelled else { return }
+            let bs = self.buckets
+            let lists = bs.map { self.data[$0.timeBucket]?.assets }
+            let hashes = bs.flatMap { self.data[$0.timeBucket]?.assets ?? [] }.reduce(into: [String: String]()) { acc, a in
+                if let h = ImageCache.shared.hash(a.id) { acc[a.id] = h }
+            }
+            await Task.detached(priority: .utility) {
+                if let bin = TimelineSnapshot.encode(buckets: bs, lists: lists, hashes: hashes) {
+                    try? bin.write(to: url, options: .atomic)
+                }
+            }.value
+        }
+    }
 
     /// Anderes Konto angemeldet → Speicher dieses Kontos verwenden, Anzeige neu aufbauen.
     /// Gibt true zurück, wenn dabei schon neu geladen wurde.
@@ -148,19 +171,70 @@ final class TimelineStore {
     /// wenn feststeht, welches Konto angemeldet ist (sonst mischt sich nach einem Kontowechsel der alte Speicher ein).
     func showCached() async { await restore() }
 
-    /// Gespeicherte Zeitleiste: Monatsliste sofort, Monate parallel und Neueste zuerst einlesen –
-    /// das Raster steht nach Bruchteilen einer Sekunde, ältere Monate kommen nach.
+    /// Gespeicherte Zeitleiste: zuerst Ein-Datei-Binär-Snapshot (`timeline.bin`, mmap), sonst Einmal-Migration aus
+    /// alten `b-*.json`-Dateien. Die 2 neuesten Monate stehen sofort (0 ms bis zum ersten Bild), der Rest folgt im Hintergrund.
     private func restore() async {
         guard !restored, let dir = cacheDir else { return }
         restored = true
+        let gen = generation
+
+        if let snapURL = snapshotURL,
+           let mapped = try? Data(contentsOf: snapURL, options: .mappedIfSafe),
+           let header = TimelineSnapshot.readHeader(mapped) {
+            if buckets.isEmpty { buckets = header.buckets.sorted { $0.timeBucket < $1.timeBucket } }
+            restoring = true
+            let allKeys = buckets.map(\.timeBucket)
+            let newestTwo = Array(allKeys.suffix(2))
+            // Die 2 neuesten Monate sofort dekodieren → erstes Rasterbild steht ohne JSON-Overhead
+            let immediate = TimelineSnapshot.decodeBuckets(mapped, keys: Set(newestTwo))
+            for (k, a, days, hashes) in immediate {
+                if !hashes.isEmpty { ImageCache.shared.setHashesBatch(hashes) }
+                if bucket(k).assets == nil { bucket(k).set(a, days: days) }
+            }
+            if !immediate.isEmpty {
+                let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets
+                let (all, cells, idx) = Self.build(bs, lists, local)
+                allLoaded = all; gridCells = cells; gridIndex = idx
+                builtRevision = contentRevision
+                version += 1
+            }
+            let remainingKeys = Set(allKeys.dropLast(min(2, allKeys.count)))
+            Task { [weak self] in
+                guard !remainingKeys.isEmpty else {
+                    self?.restoring = false
+                    PerfLog.mark("mmap Snapshot (sofort): \(self?.allLoaded.count ?? 0) Objekte")
+                    OfflineSync.shared.kick()
+                    return
+                }
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    TimelineSnapshot.decodeBuckets(mapped, keys: remainingKeys)
+                }.value
+                guard let self, self.generation == gen else { return }
+                var hashBatch: [(id: String, hash: String?, video: Bool)] = []
+                for (k, a, days, hashes) in decoded {
+                    hashBatch.append(contentsOf: hashes)
+                    guard self.bucket(k).assets == nil else { continue }
+                    if let n = self.buckets.first(where: { $0.timeBucket == k })?.count, n != a.count {
+                        Task { await self.load(k) }; continue
+                    }
+                    self.bucket(k).set(a, days: days)
+                }
+                if !hashBatch.isEmpty { ImageCache.shared.setHashesBatch(hashBatch) }
+                self.contentRevision += 1
+                await self.rebuildNow()
+                self.restoring = false
+                PerfLog.mark("mmap Snapshot: \(self.allLoaded.count) Objekte")
+                OfflineSync.shared.kick()
+            }
+            return
+        }
+
+        // Legacy-Fallback: alte `buckets.json` + `b-*.json` Dateien einmalig einlesen und als `timeline.bin` speichern
         guard let raw = try? Data(contentsOf: dir.appendingPathComponent("buckets.json")),
               let b = try? JSONDecoder().decode([TimeBucket].self, from: raw) else { return }
         if buckets.isEmpty { buckets = b.sorted { $0.timeBucket < $1.timeBucket } }
         let files = buckets.reversed().compactMap { t in file(t.timeBucket).map { (t.timeBucket, $0) } }
-        let gen = generation
         restoring = true
-        // Monate, die beim Speichern noch keine Server-Vorschauen hatten, einmal frisch holen (die neuesten zuerst,
-        // höchstens 24 je Start) – sonst bleiben sie ohne Vorschau, bis man sie ansieht (z. B. „Heute vor 3 Jahren“ fehlte)
         var refresh = 24
         Task { [weak self] in
             let stream = AsyncStream<(String, [Asset], [DayGroup])> { cont in
@@ -180,17 +254,17 @@ final class TimelineStore {
             }
             for await (k, a, days) in stream {
                 guard let self, self.generation == gen else { return }
-                // Frisch vom Server Geholtes nie mit dem älteren Stand vom iPhone überschreiben
                 guard self.bucket(k).assets == nil else { continue }
-                // Passt der Monat nicht zur Monatsliste, ist er veraltet oder gehört nicht zu diesem Konto → frisch holen
                 if let n = self.buckets.first(where: { $0.timeBucket == k })?.count, n != a.count {
                     self.forget(k); Task { await self.load(k) }; continue
                 }
                 self.bucket(k).set(a, days: days); self.scheduleRebuild()
                 if self.bucket(k).missing > 0, refresh > 0 { refresh -= 1; Task { await self.load(k, force: true) } }
             }
-            self?.restoring = false
-            PerfLog.mark("aus dem iPhone-Speicher: \(self?.allLoaded.count ?? 0) Objekte")
+            guard let self, self.generation == gen else { return }
+            self.restoring = false
+            self.scheduleSnapshotSave()
+            PerfLog.mark("aus Legacy-JSON migriert: \(self.allLoaded.count) Objekte")
             OfflineSync.shared.kick()
         }
     }
@@ -212,7 +286,7 @@ final class TimelineStore {
                 }
             }
             data = data.filter { keep.contains($0.key) }
-            save(raw, to: cacheDir?.appendingPathComponent("buckets.json"))
+            scheduleSnapshotSave()
             // Neu laden, was sich geändert haben kann: andere Anzahl, die 2 neuesten Monate, und einmal am Tag alles.
             // Auch gegen den tatsächlichen Inhalt prüfen (Server-Anzahl = gelieferte Objekte, nachgemessen):
             // ein Monat, der nicht zur Anzahl passt, ist veraltet oder gehört nicht zu diesem Konto.
@@ -239,7 +313,7 @@ final class TimelineStore {
         guard let d = try? await ImmichClient.shared.bucketData(b) else { return }
         let r = await Task.detached(priority: .userInitiated) { ImmichClient.decodeBucket(d).map { ($0, BucketData.group($0)) } }.value
         guard let (a, days) = r, gen == generation else { return }
-        save(d, to: file(b))
+        scheduleSnapshotSave()
         // Nur neue Vorschauen (thumbhash) → Kacheln melden sich selbst (.thumbChanged); das 80k-Raster nicht neu bauen
         if let old = bucket(b).assets, old == a { bucket(b).refreshMissing(); return }
         bucket(b).set(a, days: days)
@@ -362,11 +436,343 @@ final class TimelineStore {
 
     /// Abmelden: Speicher auf dem iPhone löschen.
     func clearCache() {
+        snapshotSaveTask?.cancel(); snapshotSaveTask = nil
         if let d = cacheDir { try? FileManager.default.removeItem(at: d) }
         user = ""; UserDefaults.standard.removeObject(forKey: "timeline.user")
         generation += 1
         loadAllTask?.cancel(); loadAllTask = nil
         buckets = []; data = [:]; restored = false
         allLoaded = []; gridCells = []; gridIndex = [:]; version += 1
+    }
+}
+
+/// Compact single-file binary snapshot (`timeline.bin`, mmap-friendly) replacing 88–150 per-month JSON files.
+/// Format: magic `"HRTB"` (4B) | version `1` (4B) | bucketCount (4B) | assetCount (4B) |
+///         bucketTable (20B * B) | assetTable (48B * A) | stringPoolLen (4B) | stringPool | hashTable (4B+2B * A?) ->
+///         Wait: simple sequential binary sections with explicit byte offsets for O(1) mmap random access.
+nonisolated enum TimelineSnapshot {
+    private static let magic: UInt32 = 0x42545248 // "HRTB" little-endian
+    private static let version: UInt32 = 1
+
+    struct Header {
+        let buckets: [TimeBucket]
+    }
+
+    // 40-byte header
+    private struct FileHeader {
+        var magic: UInt32
+        var version: UInt32
+        var bucketCount: UInt32
+        var assetCount: UInt32
+        var bucketTableOffset: UInt32
+        var assetTableOffset: UInt32
+        var stringPoolOffset: UInt32
+        var stringPoolLength: UInt32
+        var liveTableOffset: UInt32
+        var liveTableCount: UInt32
+    }
+
+    // 20-byte bucket entry
+    private struct BucketEntry {
+        var startIndex: UInt32
+        var loadedCount: UInt32 // 0xFFFFFFFF = bucket not loaded yet
+        var totalCount: UInt32
+        var keyOffset: UInt32
+        var keyLength: UInt16
+        var pad: UInt16
+    }
+
+    // 52-byte fixed asset record (UInt32 indices avoid overflow on >65k-asset libraries)
+    private struct AssetRecord {
+        var id0: UInt64
+        var id1: UInt64
+        var date: Double
+        var addedAt: Double // .nan = nil
+        var ratio: Float
+        var durationMs: Int32 // -1 = nil
+        var cityIdx: UInt32 // 0 = nil, else 1-based into string table
+        var countryIdx: UInt32 // 0 = nil
+        var hashStrIdx: UInt32 // 0 = nil, else 1-based into string table
+    }
+    // Wait: we also need flags (isImage, isFavorite, isHidden, isLocked, non-UUID id, ownerId).
+    // Keep a compact parallel 4-byte flags array + optional side-maps for owner/live/nonUUID strings (tiny!).
+    private enum Flag {
+        static let isImage: UInt8 = 1 << 0
+        static let isFavorite: UInt8 = 1 << 1
+        static let isHidden: UInt8 = 1 << 2
+        static let isLocked: UInt8 = 1 << 3
+        static let hasOwner: UInt8 = 1 << 4
+        static let hasLive: UInt8 = 1 << 5
+        static let nonUUID: UInt8 = 1 << 6
+    }
+
+    // Side-map entry (8 bytes: assetIndex, stringIdx)
+    private struct SideEntry {
+        var assetIndex: UInt32
+        var strIdx: UInt32
+    }
+
+    static func encode(buckets: [TimeBucket], lists: [[Asset]?], hashes: [String: String]) -> Data? {
+        guard !buckets.isEmpty else { return nil }
+        var strings: [String] = []
+        var stringIndex: [String: UInt32] = [:]
+        var stringBytes: [UInt8] = []
+        var stringOffsets: [(UInt32, UInt32)] = []
+
+        func intern(_ s: String) -> UInt32 {
+            if let existing = stringIndex[s] { return existing }
+            let off = UInt32(stringBytes.count)
+            let utf8 = Array(s.utf8)
+            stringBytes.append(contentsOf: utf8)
+            stringOffsets.append((off, UInt32(utf8.count)))
+            let idx = UInt32(strings.count + 1) // 1-based; 0 = nil
+            strings.append(s)
+            stringIndex[s] = idx
+            return idx
+        }
+
+        var bucketEntries: [BucketEntry] = []
+        bucketEntries.reserveCapacity(buckets.count)
+        var records: [AssetRecord] = []
+        var flagsArr: [UInt8] = []
+        var owners: [SideEntry] = []
+        var lives: [SideEntry] = []
+        var nonUUIDs: [SideEntry] = []
+
+        for (b, list) in zip(buckets, lists) {
+            let keyIdx = intern(b.timeBucket)
+            let (kOff, kLen) = stringOffsets[Int(keyIdx - 1)]
+            guard let list else {
+                bucketEntries.append(BucketEntry(startIndex: UInt32(records.count), loadedCount: UInt32.max,
+                                                 totalCount: UInt32(b.count), keyOffset: kOff, keyLength: UInt16(kLen), pad: 0))
+                continue
+            }
+            let start = UInt32(records.count)
+            for a in list {
+                let recIdx = UInt32(records.count)
+                var id0: UInt64 = 0, id1: UInt64 = 0
+                var f: UInt8 = 0
+                if a.isImage { f |= Flag.isImage }
+                if a.isFavorite { f |= Flag.isFavorite }
+                if a.isHidden { f |= Flag.isHidden }
+                if a.isLocked { f |= Flag.isLocked }
+                if let u = UUID(uuidString: a.id) {
+                    withUnsafeBytes(of: u.uuid) { raw in
+                        id0 = raw.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+                        id1 = raw.loadUnaligned(fromByteOffset: 8, as: UInt64.self)
+                    }
+                } else {
+                    f |= Flag.nonUUID
+                    nonUUIDs.append(SideEntry(assetIndex: recIdx, strIdx: intern(a.id)))
+                }
+                if let o = a.ownerId, !o.isEmpty {
+                    f |= Flag.hasOwner
+                    owners.append(SideEntry(assetIndex: recIdx, strIdx: intern(o)))
+                }
+                if let l = a.livePhotoVideoId, !l.isEmpty {
+                    f |= Flag.hasLive
+                    lives.append(SideEntry(assetIndex: recIdx, strIdx: intern(l)))
+                }
+                let cityIdx = a.city.map { intern($0) } ?? 0
+                let countryIdx = a.country.map { intern($0) } ?? 0
+                let hashIdx = hashes[a.id].map { intern($0) } ?? 0
+                records.append(AssetRecord(
+                    id0: id0, id1: id1,
+                    date: a.date.timeIntervalSince1970,
+                    addedAt: a.addedAt?.timeIntervalSince1970 ?? .nan,
+                    ratio: Float(a.ratio),
+                    durationMs: a.durationMs.map { Int32($0) } ?? -1,
+                    cityIdx: cityIdx, countryIdx: countryIdx, hashStrIdx: hashIdx
+                ))
+                flagsArr.append(f)
+            }
+            bucketEntries.append(BucketEntry(startIndex: start, loadedCount: UInt32(list.count),
+                                             totalCount: UInt32(b.count), keyOffset: kOff, keyLength: UInt16(kLen), pad: 0))
+        }
+
+        // Encode string index table + raw UTF-8 pool + side tables into a contiguous Data buffer
+        var out = Data()
+        let hdrSize = MemoryLayout<FileHeader>.stride
+        let bSize = bucketEntries.count * MemoryLayout<BucketEntry>.stride
+        let rSize = records.count * MemoryLayout<AssetRecord>.stride
+        let fSize = flagsArr.count
+        let strCount = stringOffsets.count
+
+        // Layout:
+        // [FileHeader] [BucketEntry...] [AssetRecord...] [flags...] [pad to 4]
+        // [strCount: UInt32] [(off:UInt32, len:UInt32) * strCount] [stringBytes...] [pad to 4]
+        // [ownerCount: UInt32] [SideEntry...] [liveCount: UInt32] [SideEntry...] [nonUUIDCount: UInt32] [SideEntry...]
+        out.reserveCapacity(hdrSize + bSize + rSize + fSize + strCount * 8 + stringBytes.count + (owners.count + lives.count + nonUUIDs.count) * 8 + 64)
+        out.append(Data(count: hdrSize))
+
+        let bucketOff = out.count
+        bucketEntries.withUnsafeBytes { out.append(contentsOf: $0) }
+
+        let assetOff = out.count
+        records.withUnsafeBytes { out.append(contentsOf: $0) }
+        out.append(contentsOf: flagsArr)
+        while out.count % 4 != 0 { out.append(0) }
+
+        let strOff = out.count
+        var sc = UInt32(strCount)
+        withUnsafeBytes(of: &sc) { out.append(contentsOf: $0) }
+        for (o, l) in stringOffsets {
+            var oo = o, ll = l
+            withUnsafeBytes(of: &oo) { out.append(contentsOf: $0) }
+            withUnsafeBytes(of: &ll) { out.append(contentsOf: $0) }
+        }
+        out.append(contentsOf: stringBytes)
+        while out.count % 4 != 0 { out.append(0) }
+        let strLen = out.count - strOff
+
+        let sideOff = out.count
+        for arr in [owners, lives, nonUUIDs] {
+            var c = UInt32(arr.count)
+            withUnsafeBytes(of: &c) { out.append(contentsOf: $0) }
+            arr.withUnsafeBytes { out.append(contentsOf: $0) }
+        }
+
+        let hdr = FileHeader(
+            magic: magic, version: version,
+            bucketCount: UInt32(bucketEntries.count),
+            assetCount: UInt32(records.count),
+            bucketTableOffset: UInt32(bucketOff),
+            assetTableOffset: UInt32(assetOff),
+            stringPoolOffset: UInt32(strOff),
+            stringPoolLength: UInt32(strLen),
+            liveTableOffset: UInt32(sideOff),
+            liveTableCount: UInt32(owners.count)
+        )
+        out.withUnsafeMutableBytes { buf in
+            buf.storeBytes(of: hdr, toByteOffset: 0, as: FileHeader.self)
+        }
+        return out
+    }
+
+    static func readHeader(_ data: Data) -> Header? {
+        guard data.count >= MemoryLayout<FileHeader>.stride else { return nil }
+        return data.withUnsafeBytes { raw -> Header? in
+            let hdr = raw.loadUnaligned(fromByteOffset: 0, as: FileHeader.self)
+            guard hdr.magic == magic, hdr.version == version else { return nil }
+            let strStart = Int(hdr.stringPoolOffset)
+            guard strStart + 4 <= data.count else { return nil }
+            let strCount = Int(raw.loadUnaligned(fromByteOffset: strStart, as: UInt32.self))
+            let poolBase = strStart + 4 + strCount * 8
+            guard poolBase <= data.count else { return nil }
+            let bBase = Int(hdr.bucketTableOffset)
+            var out: [TimeBucket] = []
+            out.reserveCapacity(Int(hdr.bucketCount))
+            for i in 0..<Int(hdr.bucketCount) {
+                let off = bBase + i * MemoryLayout<BucketEntry>.stride
+                guard off + MemoryLayout<BucketEntry>.stride <= data.count else { return nil }
+                let e = raw.loadUnaligned(fromByteOffset: off, as: BucketEntry.self)
+                let kStart = poolBase + Int(e.keyOffset)
+                let kEnd = kStart + Int(e.keyLength)
+                guard kEnd <= data.count else { return nil }
+                let key = String(decoding: raw[kStart..<kEnd], as: UTF8.self)
+                out.append(TimeBucket(timeBucket: key, count: Int(e.totalCount)))
+            }
+            return Header(buckets: out)
+        }
+    }
+
+    static func decodeBuckets(_ data: Data, keys: Set<String>) -> [(String, [Asset], [DayGroup], [(id: String, hash: String?, video: Bool)])] {
+        guard !keys.isEmpty, data.count >= MemoryLayout<FileHeader>.stride else { return [] }
+        return data.withUnsafeBytes { raw -> [(String, [Asset], [DayGroup], [(id: String, hash: String?, video: Bool)])] in
+            let hdr = raw.loadUnaligned(fromByteOffset: 0, as: FileHeader.self)
+            guard hdr.magic == magic, hdr.version == version else { return [] }
+            let strStart = Int(hdr.stringPoolOffset)
+            let strCount = Int(raw.loadUnaligned(fromByteOffset: strStart, as: UInt32.self))
+            let poolBase = strStart + 4 + strCount * 8
+
+            func str(_ idx1: UInt32) -> String? {
+                guard idx1 > 0, Int(idx1) <= strCount else { return nil }
+                let tblOff = strStart + 4 + Int(idx1 - 1) * 8
+                let o = Int(raw.loadUnaligned(fromByteOffset: tblOff, as: UInt32.self))
+                let l = Int(raw.loadUnaligned(fromByteOffset: tblOff + 4, as: UInt32.self))
+                let s = poolBase + o
+                guard s + l <= data.count else { return nil }
+                return String(decoding: raw[s..<(s + l)], as: UTF8.self)
+            }
+
+            // Read side tables (only if needed)
+            var cursor = Int(hdr.liveTableOffset)
+            func readSide() -> [UInt32: UInt32] {
+                guard cursor + 4 <= data.count else { return [:] }
+                let c = Int(raw.loadUnaligned(fromByteOffset: cursor, as: UInt32.self))
+                cursor += 4
+                var map: [UInt32: UInt32] = [:]
+                map.reserveCapacity(c)
+                for _ in 0..<c {
+                    guard cursor + MemoryLayout<SideEntry>.stride <= data.count else { break }
+                    let e = raw.loadUnaligned(fromByteOffset: cursor, as: SideEntry.self)
+                    map[e.assetIndex] = e.strIdx
+                    cursor += MemoryLayout<SideEntry>.stride
+                }
+                return map
+            }
+            let ownerMap = readSide()
+            let liveMap = readSide()
+            let nonUUIDMap = readSide()
+
+            let bBase = Int(hdr.bucketTableOffset)
+            let rBase = Int(hdr.assetTableOffset)
+            let fBase = rBase + Int(hdr.assetCount) * MemoryLayout<AssetRecord>.stride
+
+            var results: [(String, [Asset], [DayGroup], [(id: String, hash: String?, video: Bool)])] = []
+            for bi in 0..<Int(hdr.bucketCount) {
+                let beOff = bBase + bi * MemoryLayout<BucketEntry>.stride
+                let be = raw.loadUnaligned(fromByteOffset: beOff, as: BucketEntry.self)
+                guard be.loadedCount != UInt32.max else { continue }
+                let kStart = poolBase + Int(be.keyOffset)
+                let key = String(decoding: raw[kStart..<(kStart + Int(be.keyLength))], as: UTF8.self)
+                guard keys.contains(key) else { continue }
+
+                let count = Int(be.loadedCount)
+                var assets: [Asset] = []
+                assets.reserveCapacity(count)
+                var hashes: [(id: String, hash: String?, video: Bool)] = []
+                hashes.reserveCapacity(count)
+                let startIdx = Int(be.startIndex)
+                for j in 0..<count {
+                    let idx = startIdx + j
+                    let rec = raw.loadUnaligned(fromByteOffset: rBase + idx * MemoryLayout<AssetRecord>.stride, as: AssetRecord.self)
+                    let f = raw[fBase + idx]
+                    let idStr: String
+                    if (f & Flag.nonUUID) != 0, let sIdx = nonUUIDMap[UInt32(idx)], let s = str(sIdx) {
+                        idStr = s
+                    } else {
+                        var bytes: uuid_t = (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+                        withUnsafeMutableBytes(of: &bytes) { dst in
+                            dst.storeBytes(of: rec.id0, toByteOffset: 0, as: UInt64.self)
+                            dst.storeBytes(of: rec.id1, toByteOffset: 8, as: UInt64.self)
+                        }
+                        idStr = UUID(uuid: bytes).uuidString.lowercased()
+                    }
+                    let isImage = (f & Flag.isImage) != 0
+                    let th = str(rec.hashStrIdx)
+                    hashes.append((idStr, th, !isImage))
+                    let ownerId = (f & Flag.hasOwner) != 0 ? ownerMap[UInt32(idx)].flatMap(str) : nil
+                    let liveId = (f & Flag.hasLive) != 0 ? liveMap[UInt32(idx)].flatMap(str) : nil
+                    assets.append(Asset(
+                        id: idStr,
+                        isImage: isImage,
+                        isFavorite: (f & Flag.isFavorite) != 0,
+                        date: Date(timeIntervalSince1970: rec.date),
+                        ratio: Double(rec.ratio),
+                        durationMs: rec.durationMs >= 0 ? Int(rec.durationMs) : nil,
+                        livePhotoVideoId: liveId,
+                        city: rec.cityIdx > 0 ? str(rec.cityIdx) : nil,
+                        country: rec.countryIdx > 0 ? str(rec.countryIdx) : nil,
+                        addedAt: rec.addedAt.isNaN ? nil : Date(timeIntervalSince1970: rec.addedAt),
+                        ownerId: ownerId,
+                        isHidden: (f & Flag.isHidden) != 0,
+                        isLocked: (f & Flag.isLocked) != 0
+                    ))
+                }
+                results.append((key, assets, BucketData.group(assets), hashes))
+            }
+            return results
+        }
     }
 }

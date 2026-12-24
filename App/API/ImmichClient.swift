@@ -28,6 +28,8 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     private(set) var baseURL: URL?
     private(set) var token: String?
     private var session: URLSession!
+    /// Dedicated media session with urlCache = nil so thumbnails/previews/originals never double-write to URLCache.
+    private var mediaSession: URLSession!
     private let anchor: SecCertificate? = {
         guard let url = Bundle.main.url(forResource: "HeimnetzCA", withExtension: "der"),
               let data = try? Data(contentsOf: url) else { return nil }
@@ -41,11 +43,18 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     override init() {
         super.init()
         let cfg = URLSessionConfiguration.default
-        cfg.urlCache = URLCache(memoryCapacity: 64 << 20, diskCapacity: 1 << 30)   // 1 GB Bild-Cache
+        cfg.urlCache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 32 << 20)   // API JSON / ETag only
         cfg.requestCachePolicy = .useProtocolCachePolicy
         cfg.httpMaximumConnectionsPerHost = 8
         cfg.timeoutIntervalForRequest = 30
         session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+
+        let mcfg = URLSessionConfiguration.default
+        mcfg.urlCache = nil   // OfflineStore is the sole disk cache for media
+        mcfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        mcfg.httpMaximumConnectionsPerHost = 16
+        mcfg.timeoutIntervalForRequest = 30
+        mediaSession = URLSession(configuration: mcfg, delegate: self, delegateQueue: nil)
         // Der Schlüsselbund überlebt das Löschen der App, die Einstellungen nicht: Token ohne gültigen gespeicherten
         // Server stammen aus einer früheren Installation (oder 1.0.1 hat Eingaben zu früh gespeichert) → nicht nutzen,
         // sonst startet die App angemeldet mit kaputter Adresse und kommt nie zum Login (Issue #1). Die nächste
@@ -849,9 +858,15 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     func personThumbURL(_ id: String) -> URL? { try? url("people/\(id)/thumbnail") }
     func profileImageURL(_ id: String) -> URL? { id.isEmpty ? nil : try? url("users/\(id)/profile-image") }
 
+    private static func isMediaURL(_ url: URL) -> Bool {
+        let p = url.path
+        return p.hasSuffix("/thumbnail") || p.hasSuffix("/original") || p.hasSuffix("/video/playback") || p.hasSuffix("/profile-image")
+    }
+
     func data(_ url: URL) async throws -> Data {
         let (d, resp): (Data, URLResponse)
-        do { (d, resp) = try await session.data(for: try authorized(url)); Connectivity.report(nil) }
+        let s = Self.isMediaURL(url) ? mediaSession! : session!
+        do { (d, resp) = try await s.data(for: try authorized(url)); Connectivity.report(nil) }
         catch { Connectivity.report(error); throw error }
         guard let h = resp as? HTTPURLResponse, (200..<300).contains(h.statusCode) else {
             throw APIError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "Medien")

@@ -29,26 +29,42 @@ final class ImageCache: @unchecked Sendable {
     private var versions = (UserDefaults.standard.dictionary(forKey: "thumbVersions") as? [String: String]) ?? [:]
     private let lock = NSLock()
     func setHash(_ id: String, _ h: String?, video: Bool = false) {
-        var h = h
+        setHashesBatch([(id, h, video)])
+    }
+
+    /// Batch update hashes under a single lock acquisition (avoids 5k–80k lock round-trips per timeline restore).
+    func setHashesBatch(_ entries: [(id: String, hash: String?, video: Bool)]) {
+        guard !entries.isEmpty else { return }
         #if DEBUG
-        // Test: Server ohne Video-Vorschauen nachstellen (Standbild aus dem Video, GitHub-Issue #1)
-        if video, ProcessInfo.processInfo.environment["FOTOS_TEST_NO_VIDEO_THUMBS"] != nil { h = nil }
+        let noVideoThumbs = ProcessInfo.processInfo.environment["FOTOS_TEST_NO_VIDEO_THUMBS"] != nil
+        #else
+        let noVideoThumbs = false
         #endif
+        var notify: [String] = []
+        var evict: [String] = []
         lock.lock()
-        if video { videos.insert(id) }
-        guard let h else {
-            if hashes[id] == nil { missing.insert(id) }
-            lock.unlock(); return
+        for entry in entries {
+            let id = entry.id
+            let h = (entry.video && noVideoThumbs) ? nil : entry.hash
+            if entry.video { videos.insert(id) }
+            guard let h else {
+                if hashes[id] == nil { missing.insert(id) }
+                continue
+            }
+            let old = hashes[id]; hashes[id] = h
+            let arrived = missing.remove(id) != nil
+            if let old, old != h { evict.append(id) }
+            if arrived || (old != nil && old != h) { notify.append(id) }
         }
-        let old = hashes[id]; hashes[id] = h
-        let arrived = missing.remove(id) != nil
         lock.unlock()
-        if let old, old != h {
+        for id in evict {
             for s in ["thumbnail", "preview", "fullsize"] { cache.removeObject(forKey: "\(id)-\(s)" as NSString) }
             cache.removeObject(forKey: "ph-\(id)" as NSString)
         }
-        if arrived || (old != nil && old != h) {
-            DispatchQueue.main.async { NotificationCenter.default.post(name: .thumbChanged, object: id) }
+        if !notify.isEmpty {
+            DispatchQueue.main.async {
+                for id in notify { NotificationCenter.default.post(name: .thumbChanged, object: id) }
+            }
         }
     }
     func hash(_ id: String) -> String? { lock.lock(); defer { lock.unlock() }; return hashes[id] }

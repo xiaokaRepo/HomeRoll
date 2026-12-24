@@ -10,21 +10,63 @@ final class OfflineStore: @unchecked Sendable {
     static let shared = OfflineStore()
     enum Kind: String, CaseIterable { case thumbnail, preview }
 
+    private struct PackEntry {
+        var name: String
+        var offset: UInt64
+        var length: UInt32
+    }
+
     private let root: URL
     private let lock = NSLock()
-    private var keys: [Kind: [String: String]] = [:]     // id → Dateiname
+    private var keys: [Kind: [String: String]] = [:]     // id → Dateiname (legacy + preview)
     private var sizes: [Kind: Int] = [:]
+    /// Append-only thumbnail packfile (`thumbs.pack`) + compact binary index (`thumbs.idx`).
+    private var packEntries: [String: PackEntry] = [:]
+    private var packSize: UInt64 = 0
+    private var packDeadBytes: UInt64 = 0
+    private var packReadFD: Int32 = -1
+    private var packWriteHandle: FileHandle?
+    private let packWriteQueue = DispatchQueue(label: "offline.pack.write", qos: .utility)
+    private var packIdxDirty = false
+    /// In-memory LRU access timestamps for `.preview` (Unix seconds) — replaces synchronous `setAttributes` on read!
+    private var previewAccess: [String: UInt32] = [:]
+    private var previewAccessDirty = false
+    private var flushTimer: DispatchSourceTimer?
     private(set) var ready = false
+
+    private var packURL: URL { root.appendingPathComponent("thumbs.pack") }
+    private var packIdxURL: URL { root.appendingPathComponent("thumbs.idx") }
+    private var previewLRUURL: URL { root.appendingPathComponent("preview-lru.bin") }
 
     init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("offline")
         for k in Kind.allCases { try? FileManager.default.createDirectory(at: root.appendingPathComponent(k.rawValue), withIntermediateDirectories: true) }
         var r = root; var v = URLResourceValues(); v.isExcludedFromBackup = true; try? r.setResourceValues(v)
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.flushMetadata()
+        }
         Task.detached(priority: .utility) { self.scan() }
     }
 
-    /// Bestand einlesen (81 000 Dateien ≈ 0,3 s, im Hintergrund).
+    /// Bestand einlesen: `thumbs.idx` sofort (O(1) Datei), Legacy-`thumbnail/` + `preview/` im Hintergrund.
     private func scan() {
+        var pe: [String: PackEntry] = [:]
+        var pSize: UInt64 = 0
+        var pLive: UInt64 = 0
+        if FileManager.default.fileExists(atPath: packURL.path) {
+            pSize = (try? packURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64($0) } ?? 0
+            if let idxData = try? Data(contentsOf: packIdxURL), let loaded = Self.decodePackIndex(idxData) {
+                for (id, e) in loaded where e.offset &+ UInt64(e.length) <= pSize {
+                    pe[id] = e
+                    pLive &+= UInt64(e.length)
+                }
+            }
+        }
+        var lru: [String: UInt32] = [:]
+        if let d = try? Data(contentsOf: previewLRUURL), let loaded = try? JSONDecoder().decode([String: UInt32].self, from: d) {
+            lru = loaded
+        }
+
         var k: [Kind: [String: String]] = [:], s: [Kind: Int] = [:]
         for kind in Kind.allCases {
             var map: [String: String] = [:], total = 0
@@ -33,14 +75,106 @@ final class OfflineStore: @unchecked Sendable {
                 for case let u as URL in e where !u.hasDirectoryPath {
                     let name = u.lastPathComponent
                     guard let us = name.firstIndex(of: "_") else { continue }
-                    map[String(name[..<us])] = name
+                    let id = String(name[..<us])
+                    // Don't double-count legacy thumbnail if already present in packfile
+                    if kind == .thumbnail, pe[id] != nil { continue }
+                    map[id] = name
                     total += (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 }
             }
             k[kind] = map; s[kind] = total
         }
-        lock.lock(); keys = k; sizes = s; ready = true; lock.unlock()
+
+        let rfd = open(packURL.path, O_RDONLY | O_CREAT, 0o644)
+        let wh = FileHandle(forWritingAtPath: packURL.path)
+        _ = try? wh?.seekToEnd()
+
+        lock.lock()
+        packEntries = pe
+        packSize = pSize
+        packDeadBytes = pSize > pLive ? pSize - pLive : 0
+        packReadFD = rfd
+        packWriteHandle = wh
+        previewAccess = lru
+        keys = k
+        sizes = s
+        ready = true
+        lock.unlock()
         Task { @MainActor in OfflineSync.shared.kick() }
+    }
+
+    private func scheduleFlush() {
+        lock.lock()
+        if flushTimer != nil { lock.unlock(); return }
+        let timer = DispatchSource.makeTimerSource(queue: packWriteQueue)
+        timer.schedule(deadline: .now() + 3.0)
+        timer.setEventHandler { [weak self] in
+            self?.lock.lock(); self?.flushTimer?.cancel(); self?.flushTimer = nil; self?.lock.unlock()
+            self?.flushMetadata()
+        }
+        flushTimer = timer
+        lock.unlock()
+        timer.resume()
+    }
+
+    private func flushMetadata() {
+        let (idxSnap, lruSnap): ([String: PackEntry]?, [String: UInt32]?) = lock.withLock {
+            let i = packIdxDirty ? packEntries : nil
+            let l = previewAccessDirty ? previewAccess : nil
+            packIdxDirty = false
+            previewAccessDirty = false
+            return (i, l)
+        }
+        if let idxSnap {
+            let data = Self.encodePackIndex(idxSnap)
+            try? data.write(to: packIdxURL, options: .atomic)
+        }
+        if let lruSnap, let d = try? JSONEncoder().encode(lruSnap) {
+            try? d.write(to: previewLRUURL, options: .atomic)
+        }
+    }
+
+    private static let packMagic: UInt32 = 0x4B505248 // "HRPK"
+    private static func encodePackIndex(_ map: [String: PackEntry]) -> Data {
+        var out = Data()
+        out.reserveCapacity(8 + map.count * 64)
+        var m = packMagic, c = UInt32(map.count)
+        withUnsafeBytes(of: &m) { out.append(contentsOf: $0) }
+        withUnsafeBytes(of: &c) { out.append(contentsOf: $0) }
+        for (id, e) in map {
+            let idB = Array(id.utf8), nB = Array(e.name.utf8)
+            var il = UInt16(idB.count), nl = UInt16(nB.count), off = e.offset, len = e.length
+            withUnsafeBytes(of: &il) { out.append(contentsOf: $0) }
+            withUnsafeBytes(of: &nl) { out.append(contentsOf: $0) }
+            withUnsafeBytes(of: &off) { out.append(contentsOf: $0) }
+            withUnsafeBytes(of: &len) { out.append(contentsOf: $0) }
+            out.append(contentsOf: idB)
+            out.append(contentsOf: nB)
+        }
+        return out
+    }
+    private static func decodePackIndex(_ data: Data) -> [String: PackEntry]? {
+        guard data.count >= 8 else { return nil }
+        return data.withUnsafeBytes { raw in
+            guard raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self) == packMagic else { return nil }
+            let count = Int(raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
+            var map: [String: PackEntry] = [:]
+            map.reserveCapacity(count)
+            var pos = 8
+            for _ in 0..<count {
+                guard pos + 16 <= data.count else { return nil }
+                let il = Int(raw.loadUnaligned(fromByteOffset: pos, as: UInt16.self))
+                let nl = Int(raw.loadUnaligned(fromByteOffset: pos + 2, as: UInt16.self))
+                let off = raw.loadUnaligned(fromByteOffset: pos + 4, as: UInt64.self)
+                let len = raw.loadUnaligned(fromByteOffset: pos + 12, as: UInt32.self)
+                pos += 16
+                guard pos + il + nl <= data.count else { return nil }
+                let id = String(decoding: raw[pos..<(pos + il)], as: UTF8.self); pos += il
+                let name = String(decoding: raw[pos..<(pos + nl)], as: UTF8.self); pos += nl
+                map[id] = PackEntry(name: name, offset: off, length: len)
+            }
+            return map
+        }
     }
 
     private func name(_ id: String) -> String? {
@@ -56,69 +190,214 @@ final class OfflineStore: @unchecked Sendable {
     func has(_ kind: Kind, _ id: String) -> Bool {
         guard let n = name(id) else { return false }
         lock.lock(); defer { lock.unlock() }
+        if kind == .thumbnail, packEntries[id]?.name == n { return true }
         return keys[kind]?[id] == n
     }
 
     func data(_ kind: Kind, _ id: String) -> Data? {
-        guard has(kind, id), let n = name(id) else { return nil }
-        let u = url(kind, n)
-        if kind == .preview { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path) }   // für „älteste zuerst löschen“
+        guard let n = name(id) else { return nil }
+        if kind == .thumbnail {
+            let (pe, fd): (PackEntry?, Int32) = lock.withLock { (packEntries[id], packReadFD) }
+            if let pe, pe.name == n, fd >= 0, pe.length > 0 {
+                var buf = Data(count: Int(pe.length))
+                let ok = buf.withUnsafeMutableBytes { dst -> Bool in
+                    guard let base = dst.baseAddress else { return false }
+                    var readTotal = 0
+                    while readTotal < Int(pe.length) {
+                        let r = pread(fd, base.advanced(by: readTotal), Int(pe.length) - readTotal, off_t(pe.offset) + off_t(readTotal))
+                        if r <= 0 { return false }
+                        readTotal += r
+                    }
+                    return true
+                }
+                if ok { return buf }
+            }
+            // Fallback to legacy per-file thumbnail
+            guard lock.withLock({ keys[.thumbnail]?[id] == n }) else { return nil }
+            return try? Data(contentsOf: url(.thumbnail, n))
+        }
+        guard lock.withLock({ keys[.preview]?[id] == n }) else { return nil }
+        let u = url(.preview, n)
+        // Track LRU in memory instead of synchronous `setAttributes([.modificationDate:])` on every read!
+        let now = UInt32(max(0, Date().timeIntervalSince1970))
+        lock.withLock { previewAccess[id] = now; previewAccessDirty = true }
+        scheduleFlush()
         return try? Data(contentsOf: u)
     }
 
     func store(_ kind: Kind, _ id: String, _ d: Data) {
-        guard let n = name(id) else { return }
-        let u = url(kind, n)
-        lock.lock(); let oldName = keys[kind]?[id]; lock.unlock()
-        let oldSize = oldName.flatMap { (try? url(kind, $0).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 } ?? 0
+        guard let n = name(id), !d.isEmpty else { return }
+        if kind == .thumbnail {
+            packWriteQueue.async { [weak self] in
+                guard let self else { return }
+                let (wh, oldLegacy) = self.lock.withLock { (self.packWriteHandle, self.keys[.thumbnail]?[id]) }
+                let handle: FileHandle?
+                if let wh { handle = wh } else {
+                    if !FileManager.default.fileExists(atPath: self.packURL.path) {
+                        FileManager.default.createFile(atPath: self.packURL.path, contents: nil)
+                    }
+                    handle = FileHandle(forWritingAtPath: self.packURL.path)
+                    _ = try? handle?.seekToEnd()
+                    self.lock.withLock {
+                        self.packWriteHandle = handle
+                        if self.packReadFD < 0 { self.packReadFD = open(self.packURL.path, O_RDONLY) }
+                    }
+                }
+                guard let handle else { return }
+                let off: UInt64 = (try? handle.offset()) ?? self.lock.withLock { self.packSize }
+                guard (try? handle.write(contentsOf: d)) != nil else { return }
+                let len = UInt32(d.count)
+                var legacyOldSize = 0
+                if let oldLegacy {
+                    let ou = self.url(.thumbnail, oldLegacy)
+                    legacyOldSize = (try? ou.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    try? FileManager.default.removeItem(at: ou)
+                }
+                var needCompact = false
+                self.lock.withLock {
+                    if let prev = self.packEntries[id] { self.packDeadBytes &+= UInt64(prev.length) }
+                    self.packEntries[id] = PackEntry(name: n, offset: off, length: len)
+                    self.packSize = max(self.packSize, off &+ UInt64(len))
+                    self.packIdxDirty = true
+                    if oldLegacy != nil {
+                        self.keys[.thumbnail]?[id] = nil
+                        self.sizes[.thumbnail] = max(0, (self.sizes[.thumbnail] ?? 0) - legacyOldSize)
+                    }
+                    needCompact = self.packDeadBytes > (32 << 20) && self.packDeadBytes > self.packSize / 3
+                }
+                self.scheduleFlush()
+                if needCompact { self.compactPack() }
+            }
+            return
+        }
+        let u = url(.preview, n)
+        lock.lock(); let oldName = keys[.preview]?[id]; lock.unlock()
+        let oldSize = oldName.flatMap { (try? url(.preview, $0).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 } ?? 0
         try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard (try? d.write(to: u, options: .atomic)) != nil else { return }
+        let now = UInt32(max(0, Date().timeIntervalSince1970))
         lock.lock()
-        keys[kind, default: [:]][id] = n
-        sizes[kind, default: 0] += d.count - oldSize
+        keys[.preview, default: [:]][id] = n
+        sizes[.preview, default: 0] += d.count - oldSize
+        previewAccess[id] = now
+        previewAccessDirty = true
         lock.unlock()
+        scheduleFlush()
         if let oldName, oldName != n {
-            let ou = url(kind, oldName)
-            try? FileManager.default.removeItem(at: ou)
+            try? FileManager.default.removeItem(at: url(.preview, oldName))
         }
     }
 
-    func count(_ kind: Kind) -> Int { lock.lock(); defer { lock.unlock() }; return keys[kind]?.count ?? 0 }
+    private func compactPack() {
+        let tmp = root.appendingPathComponent("thumbs.pack.tmp")
+        let (entries, rfd) = lock.withLock { (packEntries, packReadFD) }
+        guard rfd >= 0 else { return }
+        FileManager.default.createFile(atPath: tmp.path, contents: nil)
+        guard let out = FileHandle(forWritingAtPath: tmp.path) else { return }
+        var newEntries: [String: PackEntry] = [:]
+        newEntries.reserveCapacity(entries.count)
+        var cursor: UInt64 = 0
+        for (id, e) in entries where e.length > 0 {
+            var buf = Data(count: Int(e.length))
+            let ok = buf.withUnsafeMutableBytes { dst -> Bool in
+                guard let base = dst.baseAddress else { return false }
+                return pread(rfd, base, Int(e.length), off_t(e.offset)) == Int(e.length)
+            }
+            guard ok, (try? out.write(contentsOf: buf)) != nil else { try? out.close(); try? FileManager.default.removeItem(at: tmp); return }
+            newEntries[id] = PackEntry(name: e.name, offset: cursor, length: e.length)
+            cursor &+= UInt64(e.length)
+        }
+        try? out.close()
+        let oldFD = lock.withLock { let f = packReadFD; packReadFD = -1; try? packWriteHandle?.close(); packWriteHandle = nil; return f }
+        if oldFD >= 0 { close(oldFD) }
+        try? FileManager.default.removeItem(at: packURL)
+        try? FileManager.default.moveItem(at: tmp, to: packURL)
+        let nfd = open(packURL.path, O_RDONLY)
+        let nwh = FileHandle(forWritingAtPath: packURL.path)
+        _ = try? nwh?.seekToEnd()
+        lock.withLock {
+            packEntries = newEntries
+            packSize = cursor
+            packDeadBytes = 0
+            packReadFD = nfd
+            packWriteHandle = nwh
+            packIdxDirty = true
+        }
+        flushMetadata()
+    }
+
+    func count(_ kind: Kind) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        if kind == .thumbnail { return packEntries.count + (keys[.thumbnail]?.count ?? 0) }
+        return keys[kind]?.count ?? 0
+    }
     /// Nur Vorschauen von Objekten, die noch in der Mediathek sind (gelöschte/fremde zählen nicht mit – sonst
     /// stand dort „89 760 von 56 885“, GitHub #51)
     func count(_ kind: Kind, among ids: Set<String>) -> Int {
         lock.lock(); defer { lock.unlock() }
+        if kind == .thumbnail {
+            let p = packEntries.keys.reduce(0) { ids.contains($1) ? $0 + 1 : $0 }
+            let l = keys[.thumbnail]?.keys.reduce(0) { ids.contains($1) && packEntries[$1] == nil ? $0 + 1 : $0 } ?? 0
+            return p + l
+        }
         return keys[kind]?.keys.reduce(0) { ids.contains($1) ? $0 + 1 : $0 } ?? 0
     }
-    func bytes(_ kind: Kind) -> Int { lock.lock(); defer { lock.unlock() }; return sizes[kind] ?? 0 }
+    func bytes(_ kind: Kind) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        if kind == .thumbnail { return Int(packSize > packDeadBytes ? packSize - packDeadBytes : 0) + (sizes[.thumbnail] ?? 0) }
+        return sizes[kind] ?? 0
+    }
 
-    /// Große Vorschauen über der Grenze: die am längsten nicht angesehenen zuerst löschen.
+    /// Große Vorschauen über der Grenze: die am längsten nicht angesehenen zuerst löschen (in-memory LRU + mtime fallback).
     func evict(_ kind: Kind, limit: Int) {
-        guard bytes(kind) > limit else { return }
+        guard kind == .preview, bytes(kind) > limit else { return }
         let dir = root.appendingPathComponent(kind.rawValue)
-        var files: [(URL, Date, Int)] = []
+        let lru = lock.withLock { previewAccess }
+        var files: [(URL, String, UInt32, Int)] = []
         if let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) {
             for case let u as URL in e where !u.hasDirectoryPath {
                 let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                files.append((u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0))
+                let name = u.lastPathComponent
+                let id = name.firstIndex(of: "_").map { String(name[..<$0]) } ?? ""
+                let fallback = UInt32(max(0, (v?.contentModificationDate ?? .distantPast).timeIntervalSince1970))
+                files.append((u, id, lru[id] ?? fallback, v?.fileSize ?? 0))
             }
         }
-        var total = files.reduce(0) { $0 + $1.2 }
-        for (u, _, s) in files.sorted(by: { $0.1 < $1.1 }) where total > limit {
+        var total = files.reduce(0) { $0 + $1.3 }
+        var evicted: [String] = []
+        for (u, id, _, s) in files.sorted(by: { $0.2 < $1.2 }) where total > limit {
             try? FileManager.default.removeItem(at: u); total -= s
-            let name = u.lastPathComponent
-            if let us = name.firstIndex(of: "_") { lock.lock(); keys[kind]?[String(name[..<us])] = nil; lock.unlock() }
+            if !id.isEmpty { evicted.append(id) }
         }
-        lock.lock(); sizes[kind] = total; lock.unlock()
+        lock.withLock {
+            for id in evicted { keys[.preview]?[id] = nil; previewAccess[id] = nil }
+            sizes[.preview] = total
+            if !evicted.isEmpty { previewAccessDirty = true }
+        }
+        scheduleFlush()
     }
 
     func clear() {
-        for k in Kind.allCases {
-            let d = root.appendingPathComponent(k.rawValue)
-            try? FileManager.default.removeItem(at: d)
-            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        packWriteQueue.sync {
+            let oldFD = lock.withLock {
+                let f = packReadFD; packReadFD = -1
+                try? packWriteHandle?.close(); packWriteHandle = nil
+                packEntries = [:]; packSize = 0; packDeadBytes = 0; packIdxDirty = false
+                previewAccess = [:]; previewAccessDirty = false
+                flushTimer?.cancel(); flushTimer = nil
+                return f
+            }
+            if oldFD >= 0 { close(oldFD) }
+            try? FileManager.default.removeItem(at: packURL)
+            try? FileManager.default.removeItem(at: packIdxURL)
+            try? FileManager.default.removeItem(at: previewLRUURL)
+            for k in Kind.allCases {
+                let d = root.appendingPathComponent(k.rawValue)
+                try? FileManager.default.removeItem(at: d)
+                try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+            lock.withLock { keys = [:]; sizes = [:] }
         }
-        lock.lock(); keys = [:]; sizes = [:]; lock.unlock()
     }
 }
 
@@ -167,8 +446,9 @@ final class OfflineSync {
     }
     /// Für Nicht-MainActor-Code (Bild-Cache): Offline-Speicher eingeschaltet?
     nonisolated static var enabledFlag: Bool { UserDefaults.standard.object(forKey: "offline.enabled") as? Bool ?? true }
-    /// Grenze für große Vorschauen in GB, 0 = alle
-    var previewLimitGB = UserDefaults.standard.object(forKey: "offline.previewGB") as? Int ?? 0 {
+    /// Grenze für große Vorschauen in GB: Standard 2 GB (nur beim Ansehen on-demand LRU, kein Hintergrund-Crawl).
+    /// 0 = alle (Voll-Offline im Hintergrund vorladen), -1 = keine.
+    var previewLimitGB = UserDefaults.standard.object(forKey: "offline.previewGB") as? Int ?? 2 {
         didSet { UserDefaults.standard.set(previewLimitGB, forKey: "offline.previewGB"); kick() }
     }
     private(set) var running = false
@@ -201,6 +481,8 @@ final class OfflineSync {
     func kick() {
         guard enabled, Connectivity.shared.onWiFi, !Connectivity.shared.serverOffline, task == nil,
               let t = timeline, !t.allLoaded.isEmpty, !t.restoring, OfflineStore.shared.ready else { return }
+        // Kurze Ruhephase nach dem Start, damit der Hintergrund-Abgleich nie den Start bremst
+        if busyUntil < Date() { busyUntil = Date().addingTimeInterval(3) }
         task = Task { await run(t); task = nil; running = false }
     }
     func stop() { task?.cancel(); task = nil; running = false }
@@ -223,28 +505,29 @@ final class OfflineSync {
         // Neueste zuerst – das schaut man am häufigsten an
         let all = t.allLoaded.reversed().map(\.id)
         for kind in OfflineStore.Kind.allCases {
+            if kind == .preview {
+                // -1 = keine; >0 =按需 LRU 上限（默认 2 GB），后台绝不静默全库爬取大图预览！
+                // 仅当用户显式选 „Alle“ (0) 时才在后台预热全量预览。
+                if previewLimitGB < 0 { s.evict(.preview, limit: 0); refreshStats(); continue }
+                if previewLimitGB > 0 { s.evict(.preview, limit: previewLimitGB << 30); refreshStats(); continue }
+            }
             // 80 000 Prüfungen im Hintergrund (auf dem Hauptthread ≈ 1 s Hänger)
             let todo = await Task.detached(priority: .utility) {
                 all.filter { ImageCache.shared.hash($0) != nil && !s.has(kind, $0) }
             }.value
-            // „Keine“ große Vorschauen: nur die kleinen fürs Raster behalten (GitHub #51)
-            if kind == .preview, previewLimitGB < 0 { s.evict(.preview, limit: 0); refreshStats(); continue }
-            if kind == .preview {
-                let limit = previewLimitGB == 0 ? Int.max : previewLimitGB << 30
-                if s.bytes(.preview) >= limit { s.evict(.preview, limit: limit); refreshStats(); continue }
-            }
+            guard !todo.isEmpty else { refreshStats(); continue }
             note = kind == .thumbnail ? String(localized: "Kleine Vorschauen") : String(localized: "Große Vorschauen")
+            let batchSize = kind == .thumbnail ? 2 : 4   // 低并发保底，不抢占前台 16 条通道
             var i = 0
             while i < todo.count {
                 while Date() < busyUntil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
                 if Task.isCancelled || !enabled || !Connectivity.shared.onWiFi || Connectivity.shared.serverOffline { note = ""; return }
                 if freeSpace() < Self.minFree { note = String(localized: "iPhone-Speicher fast voll – pausiert"); return }
-                if kind == .preview, previewLimitGB > 0, s.bytes(.preview) >= previewLimitGB << 30 { break }
-                let batch = Array(todo[i..<min(todo.count, i + 8)]); i += batch.count
+                let batch = Array(todo[i..<min(todo.count, i + batchSize)]); i += batch.count
                 await withTaskGroup(of: Void.self) { g in
                     for id in batch { g.addTask { await ImageCache.shared.fetchToStore(id, kind) } }
                 }
-                if i % 200 < 8 { refreshStats() }
+                if i % 200 < batchSize { refreshStats() }
             }
             refreshStats()
         }

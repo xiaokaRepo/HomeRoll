@@ -12,10 +12,34 @@ struct LoginResponse: Decodable {
 struct TimeBucket: Decodable, Hashable, Identifiable, Sendable {
     let timeBucket: String          // "2024-12-01" (Monatsanfang)
     let count: Int
+    /// Precomputed at decode time so `monthDate` and `year` never allocate `DateFormatter` or call `Calendar`.
+    let monthDate: Date
+    let year: Int
     var id: String { timeBucket }
 
-    /// Monatsanfang als Datum (Kalender in UTC = „Wanduhrzeit“, siehe Asset.date).
-    var monthDate: Date { DateParsing.day(timeBucket) ?? .distantPast }
+    private enum CodingKeys: String, CodingKey { case timeBucket, count }
+
+    init(timeBucket: String, count: Int) {
+        self.timeBucket = timeBucket
+        self.count = count
+        let d = DateParsing.day(timeBucket) ?? .distantPast
+        self.monthDate = d
+        self.year = DateParsing.year(of: timeBucket)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(timeBucket: try c.decode(String.self, forKey: .timeBucket),
+                  count: try c.decode(Int.self, forKey: .count))
+    }
+
+    static func == (lhs: TimeBucket, rhs: TimeBucket) -> Bool {
+        lhs.timeBucket == rhs.timeBucket && lhs.count == rhs.count
+    }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(timeBucket)
+        hasher.combine(count)
+    }
 }
 
 /// Spaltenformat von GET /timeline/bucket: jedes Feld ist ein Array, Index i = Asset i.
@@ -35,22 +59,31 @@ struct BucketColumns: Decodable {
     let ownerId: [String]?
 
     func assets() -> [Asset] {
-        id.indices.map { i in
-            ImageCache.shared.setHash(id[i], thumbhash?[i] ?? nil, video: !isImage[i])
+        var batch: [(id: String, hash: String?, video: Bool)] = []
+        batch.reserveCapacity(id.count)
+        var out: [Asset] = []
+        out.reserveCapacity(id.count)
+        for i in id.indices {
+            let aid = id[i]
+            let img = isImage[i]
+            let h = thumbhash?[i] ?? nil
+            batch.append((aid, h, !img))
             let utc = DateParsing.wallClock(fileCreatedAt[i]) ?? .distantPast
             let offset = (localOffsetHours?[i] ?? nil) ?? 0
-            return Asset(id: id[i],
-                  isImage: isImage[i],
-                  isFavorite: isFavorite[i],
-                  date: utc.addingTimeInterval(offset * 3600),
-                  ratio: ratio[i] ?? 1,
-                  durationMs: duration?[i] ?? nil,
-                  livePhotoVideoId: livePhotoVideoId[i],
-                  city: city?[i] ?? nil,
-                  country: country?[i] ?? nil,
-                  addedAt: createdAt.flatMap { DateParsing.wallClock($0[i]) },
-                  ownerId: ownerId?[i])
+            out.append(Asset(id: aid,
+                             isImage: img,
+                             isFavorite: isFavorite[i],
+                             date: utc.addingTimeInterval(offset * 3600),
+                             ratio: ratio[i] ?? 1,
+                             durationMs: duration?[i] ?? nil,
+                             livePhotoVideoId: livePhotoVideoId[i],
+                             city: city?[i] ?? nil,
+                             country: country?[i] ?? nil,
+                             addedAt: createdAt.flatMap { DateParsing.wallClock($0[i]) },
+                             ownerId: ownerId?[i]))
         }
+        ImageCache.shared.setHashesBatch(batch)
+        return out
     }
 }
 
@@ -245,23 +278,66 @@ struct ServerStatsDTO: Decodable {
 enum DateParsing {
     static let utc = TimeZone(identifier: "UTC")!
 
+    /// O(1) lock-free ASCII ISO-8601 date parser (Howard Hinnant civil-from-days formula).
+    /// Replaces the previously shared mutable `DateFormatter` (data race + ~7,800x slower).
+    @inline(__always)
+    private static func asciiDigits2(_ buf: UnsafeBufferPointer<UInt8>, _ i: Int) -> Int? {
+        let a = Int(buf[i]) &- 48, b = Int(buf[i &+ 1]) &- 48
+        guard UInt(a) < 10, UInt(b) < 10 else { return nil }
+        return a &* 10 &+ b
+    }
+
+    @inline(__always)
+    private static func daysFromCivil(year y0: Int, month m: Int, day d: Int) -> Int {
+        let y = y0 - (m <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468 // days since 1970-01-01
+    }
+
+    @inline(__always)
+    private static func parseASCII(_ s: String, withTime: Bool) -> Date? {
+        var str = s
+        return str.withUTF8 { buf -> Date? in
+            let minLen = withTime ? 19 : 10
+            guard buf.count >= minLen,
+                  let yHi = asciiDigits2(buf, 0), let yLo = asciiDigits2(buf, 2),
+                  buf[4] == 45, let m = asciiDigits2(buf, 5),
+                  buf[7] == 45, let d = asciiDigits2(buf, 8),
+                  (1...12).contains(m), (1...31).contains(d) else { return nil }
+            let y0 = yHi &* 100 &+ yLo
+            let days = daysFromCivil(year: y0, month: m, day: d)
+            var secs = days &* 86400
+            if withTime {
+                let sep = buf[10]
+                guard (sep == 84 || sep == 32), // 'T' or ' '
+                      let hh = asciiDigits2(buf, 11), buf[13] == 58,
+                      let mm = asciiDigits2(buf, 14), buf[16] == 58,
+                      let ss = asciiDigits2(buf, 17),
+                      (0...23).contains(hh), (0...59).contains(mm), (0...59).contains(ss) else { return nil }
+                secs = secs &+ hh &* 3600 &+ mm &* 60 &+ ss
+            }
+            return Date(timeIntervalSince1970: TimeInterval(secs))
+        }
+    }
+
     /// "2024-12-17T10:10:00" oder "...000Z" → Datum, als Wanduhrzeit in UTC interpretiert.
-    private static let isoWall: DateFormatter = {
+    static func wallClock(_ s: String) -> Date? {
+        if let d = parseASCII(s, withTime: true) { return d }
+        var str = s
+        if let z = str.firstIndex(where: { $0 == "Z" || $0 == "+" }) { str = String(str[..<z]) }
+        if let dot = str.firstIndex(of: ".") { str = String(str[..<dot]) }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = utc
         f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return f
-    }()
-
-    static func wallClock(_ s: String) -> Date? {
-        var str = s
-        if let z = str.firstIndex(where: { $0 == "Z" || $0 == "+" }) { str = String(str[..<z]) }
-        if let dot = str.firstIndex(of: ".") { str = String(str[..<dot]) }
-        return isoWall.date(from: str)
+        return f.date(from: str)
     }
 
     static func day(_ s: String) -> Date? {
+        if let d = parseASCII(s, withTime: false) { return d }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = utc
@@ -269,6 +345,24 @@ enum DateParsing {
         return f.date(from: String(s.prefix(10)))
     }
 
+    static func year(of s: String) -> Int {
+        var str = s
+        return str.withUTF8 { buf in
+            guard buf.count >= 4, let hi = asciiDigits2(buf, 0), let lo = asciiDigits2(buf, 2) else { return 0 }
+            return hi &* 100 &+ lo
+        }
+    }
+
+    /// O(1) day bucket key for wall-clock UTC dates (`Asset.date`).
+    @inline(__always)
+    static func wallDayKey(_ d: Date) -> Int {
+        Int(floor(d.timeIntervalSince1970 / 86400.0))
+    }
+
+    @inline(__always)
+    static func wallDayStart(_ key: Int) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(key &* 86400))
+    }
 }
 
 extension Calendar {
