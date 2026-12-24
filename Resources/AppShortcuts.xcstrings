@@ -33,6 +33,16 @@
               "Найти фото в ${applicationName}"
             ]
           }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中搜索",
+              "搜索 ${applicationName}",
+              "在 ${applicationName} 中搜索照片"
+            ]
+          }
         }
       }
     }

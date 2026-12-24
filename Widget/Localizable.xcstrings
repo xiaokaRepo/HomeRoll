@@ -14,6 +14,12 @@
             "state" : "translated",
             "value" : "Подборка фото"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精选照片"
+          }
         }
       }
     },
@@ -29,6 +35,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Воспоминания из вашей медиатеки, например «В этот день 2 года назад»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自你图库的回忆，例如“2 年前的今天”。"
           }
         }
       }
@@ -46,6 +58,12 @@
             "state" : "translated",
             "value" : "Каждый час — другое любимое фото."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每小时展示一张不同的精选照片。"
+          }
         }
       }
     },
@@ -62,6 +80,12 @@
             "state" : "translated",
             "value" : "Откройте HomeRoll, чтобы здесь появились фото."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 HomeRoll 后，此处将显示照片。"
+          }
         }
       }
     },
@@ -77,6 +101,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Воспоминания"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回忆"
           }
         }
       }

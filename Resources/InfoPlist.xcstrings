@@ -22,6 +22,12 @@
             "state" : "translated",
             "value" : "HomeRoll"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HomeRoll"
+          }
         }
       }
     },
@@ -42,6 +48,12 @@
           }
         },
         "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HomeRoll"
+          }
+        },
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "HomeRoll"
@@ -70,6 +82,12 @@
             "state" : "translated",
             "value" : "Чтобы только вы могли открывать альбомы «Скрытые» и «Недавно удалённые»."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以便仅你可以打开“已隐藏”和“最近删除”。"
+          }
         }
       }
     },
@@ -93,6 +111,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Для подключения к вашему фотосерверу в домашней сети."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接到你家庭网络中的照片服务器。"
           }
         }
       }
@@ -118,6 +142,12 @@
             "state" : "translated",
             "value" : "Чтобы сохранять фото с сервера на iPhone."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以便将服务器上的照片保存到 iPhone。"
+          }
         }
       }
     },
@@ -141,6 +171,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Чтобы создавать резервные копии ваших фото на вашем сервере."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以便将你的照片备份到你自己的服务器。"
           }
         }
       }

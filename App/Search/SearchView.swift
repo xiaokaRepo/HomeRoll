@@ -702,7 +702,8 @@ final class PlaceCompleter: NSObject, MKLocalSearchCompleterDelegate {
     }
 
     func query(_ q: String) {
-        guard q.count >= 3 else { results = []; completer.cancel(); return }
+        let minLen = q.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF } ? 2 : 3
+        guard q.count >= minLen else { results = []; completer.cancel(); return }
         completer.queryFragment = q
     }
 
