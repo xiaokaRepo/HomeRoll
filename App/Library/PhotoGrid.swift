@@ -421,6 +421,10 @@ struct PhotoGrid: UIViewRepresentable {
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
+    /// Optionale Scroll-Callbacks für dynamisches Ein-/Ausblenden von Kopf- und Fußleiste (nur Mediathek).
+    var onDragStart: (() -> Void)? = nil
+    var onScrollDelta: ((_ dy: CGFloat, _ atBottom: Bool, _ atTop: Bool) -> Void)? = nil
+    var onScrollEnd: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -531,6 +535,7 @@ struct PhotoGrid: UIViewRepresentable {
             if on {
                 view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
                 OfflineSync.shared.userBusy(true)
+                parent.onDragStart?()
             } else { motionEnded() }
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
@@ -554,6 +559,7 @@ struct PhotoGrid: UIViewRepresentable {
         /// Tatsächlich angezeigte Spaltenzahl (kann während des Zoomens von `parent.columns` abweichen)
         var columns = 3
         private var lastTop = -1
+        private var lastScrollY: CGFloat?
 
         /// Neue Server-Vorschau für ein Objekt → nur dessen sichtbare Kachel lädt neu.
         func observeThumbs() {
@@ -649,11 +655,19 @@ struct PhotoGrid: UIViewRepresentable {
             view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
             PerfLog.motionBegan("Scrollen \(columns) Spalten")
             OfflineSync.shared.userBusy(true)
+            lastScrollY = sv.contentOffset.y
+            parent.onDragStart?()
         }
         func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate d: Bool) { if !d { motionEnded() } }
         func scrollViewDidEndDecelerating(_ sv: UIScrollView) { motionEnded() }
         func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) { motionEnded() }
-        private func motionEnded() { PerfLog.motionEnded(); OfflineSync.shared.userBusy(false); updateAutoplay() }
+        private func motionEnded() {
+            lastScrollY = nil
+            PerfLog.motionEnded()
+            OfflineSync.shared.userBusy(false)
+            updateAutoplay()
+            parent.onScrollEnd?()
+        }
 
         /// Apple spielt in großen Stufen das Video/Live Photo ab, das gerade am meisten im Bild ist.
         func updateAutoplay() {
@@ -808,6 +822,19 @@ struct PhotoGrid: UIViewRepresentable {
         func scrollViewDidScroll(_ sv: UIScrollView) {
             checkTop()
             if let s = scrubber { s.update(scrolling: sv.isDragging || sv.isDecelerating || s.dragging) }
+            if let cb = parent.onScrollDelta, sv.isDragging || sv.isDecelerating {
+                let y = sv.contentOffset.y
+                let minY = -sv.contentInset.top
+                let maxY = max(minY, sv.contentSize.height + sv.contentInset.bottom - sv.bounds.height)
+                if let prev = lastScrollY {
+                    let atTop = y <= minY + 2
+                    let atBottom = y >= maxY - 36
+                    if !atTop && y <= maxY + 2 {
+                        cb(y - prev, atBottom, atTop)
+                    }
+                }
+                lastScrollY = min(max(y, minY), maxY)
+            }
         }
 
         func checkTop() {

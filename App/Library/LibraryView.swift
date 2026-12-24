@@ -1,5 +1,122 @@
 import SwiftUI
 
+/// Isolated observable state driving Library top-header fade & bottom-bar minimization at 120Hz
+/// without invalidating `AppModel` / `RootView` or the photo grid.
+@MainActor @Observable
+final class LibraryChromeState {
+    static let shared = LibraryChromeState()
+    /// 1 = fully visible, 0 = fully hidden (smoothly follows finger scroll).
+    var headerProgress: CGFloat = 1
+    /// false = minimized `[icon] [search]` (default on entering home & scrolling down); true = shows `[年 | 月 | 全部]`.
+    var bottomExpanded: Bool = false
+
+    func enterLibrary() {
+        headerProgress = 1
+        bottomExpanded = false
+    }
+
+    func beginScroll() {
+        if bottomExpanded {
+            withAnimation(.spring(duration: 0.28, bounce: 0)) { bottomExpanded = false }
+        }
+    }
+
+    func handleScrollDelta(_ dy: CGFloat, atBottom: Bool, atTop: Bool, locked: Bool) {
+        if locked {
+            if headerProgress < 1 { headerProgress = 1 }
+            return
+        }
+        if atTop { return }
+        if atBottom {
+            if headerProgress < 1 {
+                withAnimation(.spring(duration: 0.28, bounce: 0)) { headerProgress = 1 }
+            }
+            return
+        }
+        guard abs(dy) >= 0.25 else { return }
+        // HomeRoll anchors newest photos at the bottom:
+        // finger drags DOWN (dy < 0, looking at older photos) -> fade header OUT & minimize bottom bar
+        // finger drags UP   (dy > 0, returning toward newer)  -> fade header IN  & expand bottom bar
+        let next = min(1, max(0, headerProgress + dy / 88))
+        if abs(next - headerProgress) > 0.002 {
+            headerProgress = next
+        }
+        if dy < -2, bottomExpanded {
+            withAnimation(.spring(duration: 0.28, bounce: 0)) { bottomExpanded = false }
+        } else if dy > 2, next >= 0.6, !bottomExpanded {
+            withAnimation(.spring(duration: 0.30, bounce: 0.08)) { bottomExpanded = true }
+        }
+    }
+
+    func endScroll(locked: Bool) {
+        if locked {
+            withAnimation(.spring(duration: 0.28, bounce: 0)) { headerProgress = 1 }
+            return
+        }
+        let target: CGFloat = headerProgress >= 0.45 ? 1 : 0
+        if headerProgress != target {
+            withAnimation(.spring(duration: 0.28, bounce: 0)) { headerProgress = target }
+        }
+    }
+
+    func forceShowHeader() {
+        withAnimation(.spring(duration: 0.28, bounce: 0)) { headerProgress = 1 }
+    }
+}
+
+/// Native SwiftUI scroll observer for `MonthsList` and `YearsList` (iOS 26 API).
+private struct LibraryScrollChromeModifier: ViewModifier {
+    let active: Bool
+    let locked: Bool
+    @Environment(AppModel.self) private var app
+    @State private var lastY: CGFloat?
+    @State private var userScrolling = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, phase in
+                guard active else { userScrolling = false; lastY = nil; return }
+                let moving = (phase == .interacting || phase == .decelerating)
+                if moving && !userScrolling {
+                    userScrolling = true
+                    app.tabsExpanded = false
+                    LibraryChromeState.shared.beginScroll()
+                } else if !moving && userScrolling {
+                    userScrolling = false
+                    lastY = nil
+                    LibraryChromeState.shared.endScroll(locked: locked)
+                }
+            }
+            .onScrollGeometryChange(for: ScrollMetrics.self) { g in
+                let minY = -g.contentInsets.top
+                let maxY = max(minY, g.contentSize.height + g.contentInsets.bottom - g.containerSize.height)
+                return ScrollMetrics(y: g.contentOffset.y, minY: minY, maxY: maxY)
+            } action: { _, m in
+                guard active, userScrolling else { lastY = m.y; return }
+                if let prev = lastY {
+                    let atTop = m.y <= m.minY + 2
+                    let atBottom = m.y >= m.maxY - 36
+                    if !atTop && m.y <= m.maxY + 2 {
+                        LibraryChromeState.shared.handleScrollDelta(m.y - prev, atBottom: atBottom, atTop: atTop, locked: locked)
+                    }
+                }
+                lastY = min(max(m.y, m.minY), m.maxY)
+            }
+    }
+
+    private struct ScrollMetrics: Equatable {
+        let y: CGFloat
+        let minY: CGFloat
+        let maxY: CGFloat
+    }
+}
+
+private extension View {
+    func libraryScrollChrome(active: Bool, locked: Bool) -> some View {
+        modifier(LibraryScrollChromeModifier(active: active, locked: locked))
+    }
+}
+
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
@@ -32,6 +149,18 @@ struct LibraryView: View {
                     .onAppear { yearsBuilt = true }
             }
             LibraryHeader(subtitle: app.scale == .all ? gridSubtitle : app.scale == .months ? monthsSubtitle : "")
+        }
+        .onAppear {
+            if app.tab == .library {
+                app.tabsExpanded = false
+                LibraryChromeState.shared.enterLibrary()
+            }
+        }
+        .onChange(of: app.selecting) { _, on in
+            if on { LibraryChromeState.shared.forceShowHeader() }
+        }
+        .onChange(of: app.scale) { _, _ in
+            LibraryChromeState.shared.forceShowHeader()
         }
         // Monate/Jahre kurz nach dem Start unsichtbar vorbauen: das erste Umschalten hakte sonst (GitHub #73)
         .task(id: timeline.buckets.isEmpty) {
@@ -77,6 +206,8 @@ struct LibraryHeader: View {
 
     var body: some View {
         @Bindable var app = app
+        let locked = app.selecting || status != nil || app.filter != .all
+        let progress = locked ? CGFloat(1) : LibraryChromeState.shared.headerProgress
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "Mediathek"))
@@ -130,7 +261,10 @@ struct LibraryHeader: View {
         .padding(.horizontal, 20)
         .padding(.top, 2)
         .padding(.bottom, 30)
-        .background(alignment: .top) { TopBlur() }
+        .opacity(Double(progress))
+        .offset(y: -(1 - progress) * 24)
+        .allowsHitTesting(progress > 0.15)
+        .background(alignment: .top) { TopBlur(opacity: Double(progress)) }
         // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen
         .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
@@ -178,6 +312,7 @@ struct LibraryHeader: View {
 
 /// Weicher Unschärfe-Verlauf hinter Kopfzeilen wie bei Apple: oben dicht, nach unten ausblendend.
 struct TopBlur: View {
+    var opacity: Double = 1
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
@@ -185,6 +320,7 @@ struct TopBlur: View {
                                              .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [Color.appBackground.opacity(0.7), Color.appBackground.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
         }
+        .opacity(opacity)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
@@ -298,7 +434,21 @@ struct AllGrid: View {
                       case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
                       }
                   },
-                  footer: app.libraryCustomized ? nil : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }))
+                  footer: app.libraryCustomized ? nil : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }),
+                  onDragStart: {
+                      if app.tabsExpanded { withAnimation(.snappy) { app.tabsExpanded = false } }
+                      LibraryChromeState.shared.beginScroll()
+                  },
+                  onScrollDelta: { dy, atBottom, atTop in
+                      let locked = app.selecting || app.filter != .all || Connectivity.shared.serverOffline
+                          || (BackupEngine.shared.phase == .uploading && BackupEngine.shared.total > 0)
+                      LibraryChromeState.shared.handleScrollDelta(dy, atBottom: atBottom, atTop: atTop, locked: locked)
+                  },
+                  onScrollEnd: {
+                      let locked = app.selecting || app.filter != .all || Connectivity.shared.serverOffline
+                          || (BackupEngine.shared.phase == .uploading && BackupEngine.shared.total > 0)
+                      LibraryChromeState.shared.endScroll(locked: locked)
+                  })
             .ignoresSafeArea()
             .overlay {
                 // Quelle des Zoom-Übergangs: unsichtbar über der Kachel (UIKit-Kacheln können selbst keine sein)
@@ -528,6 +678,8 @@ struct MonthsList: View {
             .scrollIndicators(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
             .ignoresSafeArea(edges: .top)
+            .libraryScrollChrome(active: app.scale == .months,
+                                 locked: app.selecting || app.filter != .all || Connectivity.shared.serverOffline)
             .task { await arrive(proxy, first: true) }
             // bleibt im Hintergrund bestehen: beim Zurückkommen nur noch zum gewählten Jahr springen
             .onChange(of: app.scale) { _, s in
@@ -652,6 +804,8 @@ struct YearsList: View {
         .defaultScrollAnchor(.bottom)
         .scrollIndicators(.hidden)
         .ignoresSafeArea(edges: .top)
+        .libraryScrollChrome(active: app.scale == .years,
+                             locked: app.selecting || app.filter != .all || Connectivity.shared.serverOffline)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

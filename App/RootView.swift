@@ -59,7 +59,11 @@ struct RootView: View {
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
             #endif
         }
-        .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
+        .onChange(of: app.tab) { _, newTab in
+            app.endSelection()
+            app.tabsExpanded = false
+            if newTab == .library { LibraryChromeState.shared.enterLibrary() }
+        }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
@@ -230,6 +234,7 @@ struct BottomBar: View {
     @State private var hovering: Tab?
 
     var body: some View {
+        let chrome = LibraryChromeState.shared
         GlassEffectContainer(spacing: 14) {
             HStack(spacing: 12) {
                 if app.tab == .library && !app.tabsExpanded {
@@ -244,8 +249,13 @@ struct BottomBar: View {
                     .glassEffectID("tab", in: ns)
                     .springLoaded(to: .collections, hovering: $hovering)
 
-                    ScaleSwitcher()
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                    if chrome.bottomExpanded {
+                        ScaleSwitcher()
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                 } else {
                     TabSwitcher()
                         .glassEffect(.regular.interactive(), in: .capsule)
@@ -261,6 +271,7 @@ struct BottomBar: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
             }
+            .animation(.spring(duration: 0.32, bounce: 0.08), value: chrome.bottomExpanded)
         }
     }
 }
