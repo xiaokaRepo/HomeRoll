@@ -111,7 +111,9 @@ struct LiveEffectPlayer: UIViewRepresentable {
         context.coordinator.start(videoID, bounce: bounce, in: v)
         return v
     }
-    func updateUIView(_ uiView: PlayerSurface.PlayerLayerView, context: Context) {}
+    func updateUIView(_ uiView: PlayerSurface.PlayerLayerView, context: Context) {
+        context.coordinator.update(videoID, bounce: bounce, in: uiView)
+    }
     static func dismantleUIView(_ uiView: PlayerSurface.PlayerLayerView, coordinator: Coord) { coordinator.stop() }
 
     @MainActor final class Coord {
@@ -119,9 +121,21 @@ struct LiveEffectPlayer: UIViewRepresentable {
         private var looper: AVPlayerLooper?
         private var obs: NSObjectProtocol?
         private var task: Task<Void, Never>?
+        private var bounceTask: Task<Void, Never>?
+        private weak var surface: PlayerSurface.PlayerLayerView?
+        private var currentID = ""
+        private var currentBounce = false
+
+        func update(_ id: String, bounce: Bool, in v: PlayerSurface.PlayerLayerView) {
+            guard id != currentID || bounce != currentBounce else { return }
+            stop()
+            start(id, bounce: bounce, in: v)
+        }
+
         func start(_ id: String, bounce: Bool, in v: PlayerSurface.PlayerLayerView) {
+            currentID = id; currentBounce = bounce; surface = v
             task = Task { [weak self, weak v] in
-                guard let f = await LiveClip.file(id), let self, let v else { return }
+                guard let f = await LiveClip.file(id), let self, let v, !Task.isCancelled else { return }
                 let item = AVPlayerItem(url: f)
                 let p = AVQueuePlayer(); p.isMuted = true
                 if bounce {
@@ -131,9 +145,10 @@ struct LiveEffectPlayer: UIViewRepresentable {
                     self.obs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak p] _ in
                         MainActor.assumeIsolated { if item.canPlayReverse { p?.rate = -1 } else { p?.seek(to: .zero); p?.play() } }
                     }
-                    Task { @MainActor [weak p] in
+                    self.bounceTask = Task { @MainActor [weak p] in
                         while let p, !Task.isCancelled {
                             try? await Task.sleep(for: .milliseconds(100))
+                            if Task.isCancelled { break }
                             if p.rate < 0, p.currentTime().seconds <= 0.05 { p.rate = 1 }
                         }
                     }
@@ -146,8 +161,13 @@ struct LiveEffectPlayer: UIViewRepresentable {
             }
         }
         func stop() {
-            task?.cancel(); player?.pause(); player = nil; looper = nil
-            if let obs { NotificationCenter.default.removeObserver(obs) }
+            task?.cancel(); task = nil
+            bounceTask?.cancel(); bounceTask = nil
+            player?.pause()
+            surface?.playerLayer.player = nil
+            player = nil; looper = nil
+            if let obs { NotificationCenter.default.removeObserver(obs); self.obs = nil }
+            currentID = ""
         }
     }
 }

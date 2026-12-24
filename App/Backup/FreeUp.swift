@@ -27,22 +27,40 @@ final class FreeUp {
         }
         // Gegenprobe beim Server: Objekt muss noch da sein (nicht gelöscht, nicht im Papierkorb)
         var ok: [PHAsset] = []
+        var networkFailed = false
         let api = ImmichClient.shared
         for part in stride(from: 0, to: local.count, by: 8).map({ Array(local[$0..<min($0 + 8, local.count)]) }) {
-            let good = await withTaskGroup(of: PHAsset?.self) { g in
+            let results = await withTaskGroup(of: (PHAsset?, Bool).self) { g in
                 for a in part {
                     guard let rid = map[a.localIdentifier] else { continue }
-                    g.addTask { (try? await api.asset(rid)).flatMap { $0.isTrashed == true ? nil : a } }
+                    g.addTask {
+                        do {
+                            let dto = try await api.asset(rid)
+                            return (dto.isTrashed == true ? nil : a, false)
+                        } catch APIError.http(let code, _) where code == 404 {
+                            return (nil, false)
+                        } catch {
+                            return (nil, true)
+                        }
+                    }
                 }
-                var out: [PHAsset] = []
-                for await r in g { if let r { out.append(r) } }
+                var out: [(PHAsset?, Bool)] = []
+                for await r in g { out.append(r) }
                 return out
             }
-            ok += good
+            for (a, failed) in results {
+                if failed { networkFailed = true }
+                if let a { ok.append(a) }
+            }
         }
-        let bytes = await Task.detached(priority: .utility) { ok.reduce(Int64(0)) { $0 + Self.size(of: $1) } }.value
+        if networkFailed && ok.isEmpty {
+            phase = .failed(String(localized: "Server nicht erreichbar"))
+            return nil
+        }
+        let confirmed = ok
+        let bytes = await Task.detached(priority: .utility) { confirmed.reduce(Int64(0)) { $0 + Self.size(of: $1) } }.value
         phase = .idle
-        return Plan(assets: ok, bytes: bytes)
+        return Plan(assets: confirmed, bytes: bytes)
     }
 
     func delete(_ plan: Plan) async {
@@ -95,6 +113,8 @@ struct FreeUpSection: View {
                 Text(n == 0 ? String(localized: "Nichts zu löschen – keine passenden Fotos, die schon auf dem Server liegen.")
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
+            } else if case .failed(let msg) = free.phase {
+                Text(msg).font(.footnote).foregroundStyle(.orange)
             }
         } header: { Text(String(localized: "iPhone-Speicher")) } footer: {
             Text(String(localized: "Löscht auf dem iPhone nur Fotos und Videos, die nachweislich auf deinem Server liegen. iOS fragt vorher nach, und in Apples Fotos-App liegen sie danach noch 30 Tage unter „Zuletzt gelöscht“. Achtung: Ist iCloud-Fotos eingeschaltet, löscht iOS sie auch dort."))

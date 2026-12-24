@@ -23,9 +23,14 @@ struct ViewerDismissGesture: UIViewRepresentable {
 
     final class Probe: UIView {
         weak var coordinator: Coordinator?
+        private var disabledGestures: [(UIGestureRecognizer, Bool)] = []
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil else { return }
+            guard window != nil else {
+                for (g, wasEnabled) in disabledGestures { g.isEnabled = wasEnabled }
+                disabledGestures.removeAll()
+                return
+            }
             // erst nach dem Aufbau des Übergangs sind dessen Gesten angebracht
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.install() }
         }
@@ -39,6 +44,7 @@ struct ViewerDismissGesture: UIViewRepresentable {
                     let n = String(describing: type(of: g))
                     found.append(n)
                     if n.contains("Transform") || n.contains("Dismiss") || n.contains("Zoom") {
+                        disabledGestures.append((g, g.isEnabled))
                         g.isEnabled = false; off.append(n); host = host ?? view
                     }
                 }
@@ -96,6 +102,8 @@ struct ViewerDismissGesture: UIViewRepresentable {
             let v = p.velocity(in: p.view)
             return v.y > 0 && v.y > abs(v.x) * 1.2
         }
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
+            (o.view as? UIScrollView)?.isPagingEnabled == true
+        }
     }
 }

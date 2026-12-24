@@ -33,6 +33,11 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
         v.ratio = max(0.05, ratio)
         v.pixelWidth = pixelWidth
         v.delegate = context.coordinator
+        v.onZoomReset = { [weak c = context.coordinator] in
+            guard let c else { return }
+            c.parent.scale = 1
+            ViewerZoom.zoomed = false
+        }
 
         let double = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
         double.numberOfTapsRequired = 2
@@ -98,6 +103,7 @@ final class ZoomScrollView: UIScrollView {
     var zoomView: UIView?
     var ratio: CGFloat = 1
     var pixelWidth: CGFloat = 0
+    var onZoomReset: (() -> Void)?
     private var laidOutSize: CGSize = .zero
 
     override init(frame: CGRect) {
@@ -125,7 +131,12 @@ final class ZoomScrollView: UIScrollView {
     func relayout() {
         guard let z = zoomView, bounds.width > 0, bounds.height > 0 else { return }
         laidOutSize = bounds.size
+        let wasZoomed = zoomScale > 1.01
         zoomScale = 1
+        if wasZoomed {
+            ViewerZoom.zoomed = false
+            DispatchQueue.main.async { [weak self] in self?.onZoomReset?() }
+        }
         let fit: CGSize = bounds.width / bounds.height > ratio
             ? CGSize(width: bounds.height * ratio, height: bounds.height)
             : CGSize(width: bounds.width, height: bounds.width / ratio)

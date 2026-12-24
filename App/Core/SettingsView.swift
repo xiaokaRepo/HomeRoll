@@ -314,7 +314,7 @@ struct SettingsView: View {
             .listStyle(.insetGrouped)
             .listSectionSpacing(16)
             .contentMargins(.top, 4, for: .scrollContent)
-            .contentMargins(.bottom, embedded ? 28 : 16, for: .scrollContent)
+            .contentMargins(.bottom, embedded ? 96 : 16, for: .scrollContent)
             .collapseTabsOnScroll(active: embedded)
             .refreshable {
                 await refreshAll(showToast: false)
@@ -347,9 +347,6 @@ struct SettingsView: View {
                 }.value
                 cacheBytes = await loadCache
                 await loadStats
-                if timeline.allLoaded.count < timeline.totalCount {
-                    await timeline.loadAll()
-                }
                 stats.rebuildHeatmap(from: timeline.allLoaded)
             }
             .onChange(of: timeline.version) { _, _ in
@@ -419,18 +416,18 @@ struct SettingsView: View {
 
             HStack(spacing: 0) {
                 heroMetric(
-                    value: (stats.assetStats?.images ?? timeline.totalCount).formatted(),
-                    label: "照片"
+                    value: stats.assetStats.map { $0.images.formatted() } ?? "–",
+                    label: String(localized: "照片")
                 )
                 Divider().frame(height: 24).opacity(0.5)
                 heroMetric(
-                    value: (stats.assetStats?.videos ?? 0).formatted(),
-                    label: "视频"
+                    value: stats.assetStats.map { $0.videos.formatted() } ?? "–",
+                    label: String(localized: "视频")
                 )
                 Divider().frame(height: 24).opacity(0.5)
                 heroMetric(
                     value: Self.formatBytes(cacheBytes),
-                    label: "本地缓存"
+                    label: String(localized: "本地缓存")
                 )
             }
         }
@@ -485,6 +482,7 @@ struct SettingsView: View {
             }
             .frame(width: 24, height: 24)
         }
+        .disabled(refreshing)
         .accessibilityLabel(String(localized: "Aktualisieren"))
     }
 

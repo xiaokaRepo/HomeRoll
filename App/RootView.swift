@@ -164,6 +164,7 @@ private struct SpringLoad: ViewModifier {
     let tab: Tab
     @Binding var hovering: Tab?
     @Environment(AppModel.self) private var app
+    @State private var hoverTask: Task<Void, Never>?
     func body(content: Content) -> some View {
         content
             .background { GeometryReader { g in Color.clear.preference(key: SpringFrames.self, value: [tab: g.frame(in: .global)]) } }
@@ -172,15 +173,17 @@ private struct SpringLoad: ViewModifier {
             .onAppear {
                 SpringLoadWindow.shared.onHover = { t in
                     hovering = t
+                    hoverTask?.cancel(); hoverTask = nil
                     guard let t else { return }
-                    Task {
+                    hoverTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(600))
-                        guard hovering == t, app.tab != t else { return }
+                        guard !Task.isCancelled, hovering == t, app.tab != t else { return }
                         UISelectionFeedbackGenerator().selectionChanged()
                         withAnimation(.snappy) { app.tab = t; app.tabsExpanded = false }
                     }
                 }
             }
+            .onDisappear { hoverTask?.cancel(); hoverTask = nil }
     }
 }
 

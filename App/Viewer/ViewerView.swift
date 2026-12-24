@@ -160,7 +160,7 @@ struct ViewerView: View {
             guard !Task.isCancelled else { return }
             await analysis.analyze(a)
         }
-        .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
+        .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() }.padding(.top, 56) }
         .actionSheets($sheet)
         .fullScreenCover(item: $editing) { a in
             if a.isVideo { VideoTrimView(asset: a) { result in replace(a, with: result) } }
@@ -358,7 +358,7 @@ struct ViewerView: View {
                 .padding(.horizontal, 18).frame(height: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
             Spacer()
-            Text(TrashDays.text(a)).font(.system(size: 13)).foregroundStyle(.secondary)
+            Text(TrashDays.text(a)).font(.system(size: 13)).foregroundStyle(.white.opacity(0.75))
             Spacer()
             Button(String(localized: "Wiederherstellen")) {
                 AssetActions.restore([a.id], app: app, timeline: timeline); removeLocal(a)
@@ -622,7 +622,7 @@ private struct ZoomableImage: View {
             }
         }
         .fullScreenCover(isPresented: Binding(get: { spatial != nil }, set: { if !$0 { spatial = nil } })) {
-            if let spatial { SpatialSceneView(layers: spatial) { self.spatial = nil } }
+            if let spatial { SpatialSceneView(layers: spatial) { self.spatial = nil }.preferredColorScheme(.dark) }
         }
     }
 
@@ -732,8 +732,11 @@ private struct LoopingVideo: UIViewRepresentable {
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
         if let url = ImmichClient.shared.videoURL(id) {
+            if !muted { PlaybackAudioSession.activate() }
             let item = AVPlayerItem(asset: ImmichClient.shared.avAsset(url))
             let p = AVQueuePlayer(); p.isMuted = muted
+            context.coordinator.player = p
+            context.coordinator.muted = muted
             context.coordinator.looper = AVPlayerLooper(player: p, templateItem: item)
             v.layer0.player = p; v.layer0.videoGravity = .resizeAspect
             p.play()
@@ -741,8 +744,15 @@ private struct LoopingVideo: UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView: PlayerView, context: Context) {}
+    static func dismantleUIView(_ uiView: PlayerView, coordinator: Coord) {
+        coordinator.player?.pause()
+        if !coordinator.muted { PlaybackAudioSession.release() }
+        uiView.layer0.player = nil
+        coordinator.looper = nil
+        coordinator.player = nil
+    }
     func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var looper: AVPlayerLooper? }
+    final class Coord { var player: AVQueuePlayer?; var looper: AVPlayerLooper?; var muted = false }
     final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var layer0: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -764,22 +774,26 @@ private struct VitalityVideo: UIViewRepresentable {
         c.end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in
             MainActor.assumeIsolated { done() }
         }
-        Task { @MainActor in
+        c.playTask = Task { @MainActor in
             let d = (try? await item.asset.load(.duration).seconds) ?? 0
+            guard !Task.isCancelled else { return }
             let mid = d > 0.5 ? d / 2 : max(d, 0.1)
             item.forwardPlaybackEndTime = CMTime(seconds: mid, preferredTimescale: 600)
             await p.seek(to: CMTime(seconds: max(0, mid - 1.3), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            guard !Task.isCancelled else { return }
             p.play()
         }
         return v
     }
     func updateUIView(_ uiView: LoopingVideo.PlayerView, context: Context) {}
     static func dismantleUIView(_ uiView: LoopingVideo.PlayerView, coordinator: Coord) {
+        coordinator.playTask?.cancel(); coordinator.playTask = nil
         coordinator.player?.pause()
+        uiView.layer0.player = nil
         if let e = coordinator.end { NotificationCenter.default.removeObserver(e) }
     }
     func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var player: AVPlayer?; var end: NSObjectProtocol? }
+    final class Coord { var player: AVPlayer?; var end: NSObjectProtocol?; var playTask: Task<Void, Never>? }
 }
 
 /// Geteiltes Album wie bei Apple: „Gefällt mir“ und Kommentare zum Foto (Immich-Aktivitäten).
@@ -982,7 +996,7 @@ private struct InfoSheet: View {
                                                         if let now = await fetch(), now != before { break }
                                                     }
                                                     ImageCache.shared.bumpPerson(p.id)
-                                                } catch { app.toast("Hat nicht geklappt") }
+                                                } catch { app.toast(String(localized: "Hat nicht geklappt")) }
                                             }
                                         }
                                         Button("Das ist nicht \(p.name)", systemImage: "person.crop.circle.badge.xmark") {
@@ -1069,9 +1083,8 @@ private struct InfoSheet: View {
             HStack(spacing: 0) {
                 exif(e?.iso.map { "ISO \(Int($0))" })
                 exif(e?.focalLength.map { "\(Int($0)) mm" })
-                exif(nil)
                 exif(e?.fNumber.map { String(format: "ƒ%.1f", $0) })
-                exif(e?.exposureTime.map { "\($0) s" })
+                exif(e?.exposureTime.map { "\($0) s" }, last: true)
             }
             .padding(.vertical, 12)
         }
@@ -1079,9 +1092,9 @@ private struct InfoSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func exif(_ v: String?) -> some View {
+    private func exif(_ v: String?, last: Bool = false) -> some View {
         Text(v ?? "–").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) { Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 16) }
+            .overlay(alignment: .trailing) { if !last { Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 16) } }
     }
 
     /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis + Liste aller bereinigten Fotos
@@ -1137,7 +1150,7 @@ private struct InfoSheet: View {
                 if !nearby.isEmpty {
                     NavigationLink(value: CollectionRoute.assets(title: String(localized: "In der Nähe"), ids: nearby.map(\.id))) {
                         HStack {
-                            Label(String(localized: "\(nearby.count) Fotos in der Nähe"), systemImage: "mappin.and.ellipse")
+                            Label(nearby.count == 1 ? String(localized: "1 Foto in der Nähe") : String(localized: "\(nearby.count) Fotos in der Nähe"), systemImage: "mappin.and.ellipse")
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }

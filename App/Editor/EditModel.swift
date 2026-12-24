@@ -1034,7 +1034,11 @@ final class EditSession {
             cleaning = true; defer { cleaning = false }
             cleanError = nil
             if let out = await Self.serverClean(src, strokes, renderer) { cleaned[strokes.count] = out; cleanedFor[strokes.count] = strokes; base = out }
-            else { cleanError = String(localized: "Bereinigen nicht erreichbar – läuft der Server?"); state.cleanup.removeLast() ; return }
+            else {
+                cleanError = String(localized: "Bereinigen nicht erreichbar – läuft der Server?")
+                if !state.cleanup.isEmpty { state.cleanup.removeLast() }
+                return
+            }
         }
         if let b = base, let cg = renderer.cgImage(b) { cleanupPreview = UIImage(cgImage: cg) }
         await render()
@@ -1066,6 +1070,7 @@ final class EditSession {
         if let t, let img = await liveFrame(at: t, preview: true) { sourceBase = img } else { sourceBase = photoBase }
         state.keyFrame = t
         cleaned = [:]
+        cleanedFor = [:]
         await applyCleanup()
     }
 
@@ -1089,7 +1094,7 @@ final class EditSession {
     }
 
     func renderStyleThumbs() async {
-        guard let base else { return }
+        guard let base, base.extent.width > 0 else { return }
         let small = base.transformed(by: CGAffineTransform(scaleX: 160 / base.extent.width, y: 160 / base.extent.width))
         let r = renderer
         for st in PhotoStyle.allCases {
@@ -1105,18 +1110,29 @@ final class EditSession {
         state.auto.toggle()
     }
 
+    private var renderToken = 0
+    var previewWithoutMarkup: UIImage?
+
     func render() async {
         guard let base else { return }
+        renderToken += 1
+        let tok = renderToken
         let s = state, r = renderer, d = disparity
-        let (a, b) = await Task.detached(priority: .userInitiated) { () -> (CGImage?, CGImage?) in
-            (r.cgImage(r.apply(base, s, disparity: d)), r.cgImage(r.apply(base, s, crop: false, disparity: d)))
+        var sNoMarkup = s; sNoMarkup.markup = nil; sNoMarkup.markupCanvas = nil
+        let (a, b, nm) = await Task.detached(priority: .userInitiated) { () -> (CGImage?, CGImage?, CGImage?) in
+            let prev = r.cgImage(r.apply(base, s, disparity: d))
+            let full = r.cgImage(r.apply(base, s, crop: false, disparity: d))
+            let noMark = s.markup != nil ? r.cgImage(r.apply(base, sNoMarkup, disparity: d)) : prev
+            return (prev, full, noMark)
         }.value
+        guard tok == renderToken else { return }
         if let a { preview = UIImage(cgImage: a) }
         if let b { fullPreview = UIImage(cgImage: b) }
+        if let nm { previewWithoutMarkup = UIImage(cgImage: nm) }
     }
 
     func renderFilterThumbs() async {
-        guard let base else { return }
+        guard let base, base.extent.width > 0 else { return }
         let small = base.transformed(by: CGAffineTransform(scaleX: 200 / base.extent.width, y: 200 / base.extent.width))
         let r = renderer
         for f in PhotoFilter.allCases {
@@ -1135,8 +1151,8 @@ final class EditSession {
         if !state.hasColor && !isCopy {
             // Nur Geometrie → der Server bearbeitet nicht-destruktiv (gleiche ID).
             let oldHash = try? await api.asset(asset.id).thumbhash
-            if state.hasGeometry {
-                let size = await originalPixelSize(base!)
+            if state.hasGeometry, let base {
+                let size = await originalPixelSize(base)
                 try await api.setEdits(asset.id, state.serverEdits(size: size))
                 try? await api.tag([asset.id], with: "Kategorie/Bearbeitet")
             } else if hadServerEdits {
@@ -1176,8 +1192,8 @@ final class EditSession {
         if !state.cleanup.isEmpty { try? await api.tag([newID], with: "Kategorie/Bereinigt") }
         if asset.isFavorite { try? await api.setFavorite(newID, true) }
         // Der Server liest Datum/Ort erst nach ein paar Sekunden aus → Werte vom Original übernehmen.
-        let r0 = base.map { $0.extent.width / $0.extent.height } ?? asset.ratio
-        let cropped = r0 * state.crop.width / state.crop.height
+        let r0 = base.map { $0.extent.height > 0 ? $0.extent.width / $0.extent.height : asset.ratio } ?? asset.ratio
+        let cropped = state.crop.height > 0 ? (r0 * state.crop.width / state.crop.height) : r0
         let ratio = state.angle % 180 == 0 ? cropped : 1 / cropped
         return Asset(id: newID, isImage: true, isFavorite: asset.isFavorite, date: asset.date, ratio: ratio,
                      durationMs: nil, livePhotoVideoId: nil, city: asset.city, country: asset.country)

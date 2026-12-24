@@ -78,13 +78,15 @@ final class VideoState {
         watch(p)
         loadFrames(av)
         let want = asset.id
-        Task { [weak self] in
+        fallbackTask?.cancel()
+        fallbackTask = Task { [weak self] in
             // Normalfall sofort abspielen; erst wenn iOS die Datei nicht dekodieren kann, Ausweichweg suchen
             let playable = try? await av.load(.isPlayable)
+            guard !Task.isCancelled else { return }
             self?.note("playable: \(playable.map { String($0) } ?? "unknown")")
             guard !local, playable == false else { return }
             let alt = await ImmichClient.shared.playableFallback(for: want)
-            guard let self, self.id == want, let p = self.player else { return }
+            guard !Task.isCancelled, let self, self.id == want, let p = self.player else { return }
             self.note("fallback: \(alt?.url.path() ?? "none found")")
             if let alt { self.source = alt.url.path() }
             guard let alt else { self.unplayable = true; self.pause(); return }
@@ -93,10 +95,12 @@ final class VideoState {
             self.framesTask?.cancel(); self.frames = []; self.loadFrames(alt)
             if self.playing { p.play() }
         }
-        Task { [weak self] in
+        slowMoTask?.cancel()
+        slowMoTask = Task { [weak self] in
             guard (try? await av.load(.isPlayable)) == true,
+                  !Task.isCancelled,
                   let s = await SlowMo.detect(av), let comp = try? await s.composition(av) else { return }
-            guard let self, self.id == want, let p = self.player else { return }
+            guard !Task.isCancelled, let self, self.id == want, let p = self.player else { return }
             let resume = self.playing
             let original = p.currentItem
             let slow = SlowMo.item(comp)
@@ -107,8 +111,11 @@ final class VideoState {
             self.observeEnd(p)
             if resume { p.play() }
             // Scheitert die Zeitlupen-Wiedergabe (z. B. unbekannte Tonspur), lieber normal abspielen als schwarz bleiben
-            for _ in 0..<50 where slow.status == .unknown { try? await Task.sleep(for: .milliseconds(100)) }
-            guard slow.status == .failed, self.id == want, p.currentItem === slow, let original else { return }
+            for _ in 0..<50 where slow.status == .unknown {
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, slow.status == .failed, self.id == want, p.currentItem === slow, let original else { return }
             PerfLog.mark("Zeitlupe fehlgeschlagen, normale Wiedergabe: \(slow.error?.localizedDescription ?? "")")
             p.replaceCurrentItem(with: AVPlayerItem(asset: original.asset))
             self.slowMo = nil
@@ -148,6 +155,9 @@ final class VideoState {
 
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var pendingSeek: Double?
+    @ObservationIgnored private var fallbackTask: Task<Void, Never>?
+    @ObservationIgnored private var slowMoTask: Task<Void, Never>?
+    @ObservationIgnored private var stepTask: Task<Void, Never>?
 
     func beginScrub() {
         guard player != nil else { return }
@@ -162,9 +172,10 @@ final class VideoState {
         if playing { pause() }
         item.step(byCount: frames)
         time = max(0, min(duration, p.currentTime().seconds))
-        Task { @MainActor [weak self] in
+        stepTask?.cancel()
+        stepTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(60))
-            guard let self, let p = self.player else { return }
+            guard !Task.isCancelled, let self, let p = self.player else { return }
             self.time = max(0, min(self.duration, p.currentTime().seconds))
         }
     }
@@ -182,7 +193,10 @@ final class VideoState {
         let t = pendingSeek ?? time
         pendingSeek = nil
         startSeek(t, exact: true)
-        if resume { player?.play(); playing = true }
+        if resume {
+            if !muted { PlaybackAudioSession.activate() }
+            player?.play(); playing = true
+        }
     }
 
     private func startSeek(_ t: Double, exact: Bool) {
@@ -205,6 +219,9 @@ final class VideoState {
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
         timeObserver = nil; endObserver = nil
         framesTask?.cancel(); framesTask = nil
+        fallbackTask?.cancel(); fallbackTask = nil
+        slowMoTask?.cancel(); slowMoTask = nil
+        stepTask?.cancel(); stepTask = nil
         player = nil; playing = false; time = 0; frames = []; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
         seeking = false; pendingSeek = nil; scrubbing = false; isScrubbing = false
         watchers = []

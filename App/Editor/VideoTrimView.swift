@@ -23,6 +23,7 @@ struct VideoTrimView: View {
     @State private var source: AVURLAsset?
     @State private var slow: SlowMo?
     @State private var slowDefault: SlowMo?
+    @State private var rebuildTask: Task<Void, Never>?
 
     private var changed: Bool { duration > 0 && (start > 0.05 || end < duration - 0.05 || muted || slow != slowDefault) }
     /// Länge beim Abspielen (Zeitlupe dehnt)
@@ -32,6 +33,8 @@ struct VideoTrimView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 circle("xmark") { player?.pause(); dismiss() }
+                    .disabled(saving != nil)
+                    .accessibilityLabel(String(localized: "Abbrechen"))
                 Spacer()
                 Text(Fmt.duration(Int(playLength * 1000))).font(.system(size: 15, weight: .semibold).monospacedDigit())
                     .padding(.horizontal, 14).frame(height: 36).glassEffect(.regular, in: .capsule)
@@ -43,6 +46,7 @@ struct VideoTrimView: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .disabled(!changed || saving != nil)
+                .accessibilityLabel(String(localized: "Sichern"))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
@@ -188,8 +192,8 @@ struct VideoTrimView: View {
         observer = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { t in
             MainActor.assumeIsolated {
                 time = slow.map { $0.source(t.seconds) } ?? t.seconds
-                // nur den Ausschnitt abspielen
-                if playing, t.seconds >= end { p.pause(); playing = false; seek(start) }
+                // nur den Ausschnitt abspielen (in Quellzeit vergleichen, damit Zeitlupe nicht zu früh stoppt)
+                if playing, time >= end { p.pause(); playing = false; seek(start) }
             }
         }
         let gen = AVAssetImageGenerator(asset: av)
@@ -197,7 +201,10 @@ struct VideoTrimView: View {
         let n = 12
         let times = (0..<n).map { CMTime(seconds: duration * (Double($0) + 0.5) / Double(n), preferredTimescale: 600) }
         var out: [UIImage] = []
-        for await r in gen.images(for: times) { if let cg = try? r.image { out.append(UIImage(cgImage: cg)); frames = out } }
+        for await r in gen.images(for: times) {
+            if Task.isCancelled { return }
+            if let cg = try? r.image { out.append(UIImage(cgImage: cg)); frames = out }
+        }
     }
 
     private func toggle() {
@@ -217,8 +224,9 @@ struct VideoTrimView: View {
     private func rebuild() {
         guard let source, let slow else { return }
         let at = time
-        Task {
-            guard let comp = try? await slow.composition(source) else { return }
+        rebuildTask?.cancel()
+        rebuildTask = Task {
+            guard let comp = try? await slow.composition(source), !Task.isCancelled else { return }
             player?.replaceCurrentItem(with: SlowMo.item(comp))
             seek(min(max(at, start), end))
         }
@@ -228,6 +236,7 @@ struct VideoTrimView: View {
     private func save() async {
         player?.pause(); playing = false
         let api = ImmichClient.shared
+        defer { saving = nil }
         do {
             saving = String(localized: "Original wird geladen …")
             guard let ourl = api.originalURL(asset.id, edited: false) else { return }

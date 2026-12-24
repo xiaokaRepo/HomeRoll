@@ -24,7 +24,7 @@ final class PhotoAnalysis {
         let cfg = ImageAnalyzer.Configuration([.text, .visualLookUp, .machineReadableCode])
         if let r = try? await analyzer.analyze(img, orientation: .up, configuration: cfg) {
             results[a.id] = r
-            if results.count > 40 { results.removeValue(forKey: results.keys.first { $0 != a.id }!) }
+            if results.count > 40, let drop = results.keys.first(where: { $0 != a.id }) { results.removeValue(forKey: drop) }
         }
     }
 }

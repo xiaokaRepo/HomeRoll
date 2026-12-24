@@ -315,6 +315,7 @@ struct CaptureHeatmapCard: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("拍摄热力图，近 \(data.weeks) 周活跃 \(data.activeDays) 天，共 \(data.totalPhotos) 张")
+        .accessibilityHint("轻点日期格可查看当天拍摄张数")
     }
 
     private static func color(for count: Int) -> Color {
@@ -472,11 +473,11 @@ private struct WorkerChip: View {
             .padding(.vertical, 7)
 
             if item.pending > 0 {
-                let total = max(1, item.completed + item.pending)
+                let ratio: CGFloat = item.active > 0 ? 0.6 : 0.25
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Color.blue.opacity(0.15)
-                        Color.blue.frame(width: geo.size.width * CGFloat(min(1, Double(item.completed) / Double(total))))
+                        Color.blue.frame(width: geo.size.width * ratio)
                     }
                 }
                 .frame(height: 2)

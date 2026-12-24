@@ -1,3 +1,4 @@
+import os
 import UIKit
 import Photos
 
@@ -135,8 +136,18 @@ final class LocalPending {
         o.isNetworkAccessAllowed = true
         o.resizeMode = .fast
         return await withCheckedContinuation { c in
-            PHImageManager.default().requestImage(for: a, targetSize: px, contentMode: .aspectFill, options: o) { img, _ in
-                c.resume(returning: img)
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            PHImageManager.default().requestImage(for: a, targetSize: px, contentMode: .aspectFill, options: o) { img, info in
+                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                let cancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                let failed = info?[PHImageErrorKey] != nil
+                if degraded && !cancelled && !failed { return }
+                let shouldResume = resumed.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume { c.resume(returning: img) }
             }
         }
     }

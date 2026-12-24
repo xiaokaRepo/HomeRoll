@@ -24,8 +24,7 @@ struct BackupView: View {
                         if !engine.current.isEmpty { Text(engine.current).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     if engine.paused, let until = engine.pausedUntil {
-                        // wie iCloud-Fotos: Pausieren gilt einen Tag, auch für das Backup in der Nacht
-                        Text(String(localized: "Pausiert bis \(until.formatted(date: .omitted, time: .shortened)) morgen"))
+                        Text(String(localized: "Pausiert bis \(until.formatted(date: .abbreviated, time: .shortened))"))
                             .font(.footnote).foregroundStyle(.secondary)
                         Button(String(localized: "Fortsetzen")) { engine.resume() }.disabled(!engine.enabled)
                     } else if engine.running {
@@ -68,7 +67,7 @@ struct BackupView: View {
                 }
                 if !engine.problems.isEmpty {
                     Section(String(localized: "Nicht gesichert (\(engine.problems.count))")) {
-                        ForEach(engine.problems.prefix(50), id: \.self) { Text($0).font(.footnote) }
+                        ForEach(Array(engine.problems.prefix(50).enumerated()), id: \.offset) { _, msg in Text(msg).font(.footnote) }
                     }
                 }
                 // installierte Version, zum Vergleich mit dem neuesten Release (GitHub-Issue #12)
@@ -142,8 +141,12 @@ private struct OfflineSection: View {
         .confirmationDialog(String(localized: "Gespeicherte Vorschauen löschen?"), isPresented: $confirmClear, titleVisibility: .visible) {
             Button(String(localized: "Löschen"), role: .destructive) { sync.stop(); OfflineStore.shared.clear(); sync.refreshStats() }
         } message: { Text(String(localized: "Auf dem Server bleibt alles. Die Vorschauen werden danach im WLAN neu geladen.")) }
-        .task {
-            while !Task.isCancelled { sync.refreshStats(); try? await Task.sleep(for: .seconds(2)) }
+        .task(id: sync.running) {
+            sync.refreshStats()
+            while sync.running && !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                sync.refreshStats()
+            }
         }
     }
 

@@ -64,10 +64,12 @@ struct AlbumScreen: View {
     @State private var info: AlbumDTO?
     /// erstes Laden eines großen Albums läuft noch (Überschrift zeigt dann die Gesamtzahl)
     @State private var loadingRest = false
+    @State private var loadGeneration = 0
     @State private var picker = false
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
+    @State private var deleting = false
     @State private var showMap = false
     @State private var markers: [MapMarkerDTO] = []
     /// Zoom mit zwei Fingern wie in der Mediathek (1/3/5/7 Spalten)
@@ -162,8 +164,19 @@ struct AlbumScreen: View {
         }
         .confirmationDialog(String(localized: "Möchtest du das Album „\(name)“ wirklich löschen?"), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(String(localized: "Album löschen"), role: .destructive) {
-                Task { await AlbumActions.delete(ref.id) }
-                app.toast(String(localized: "Album gelöscht")); dismiss()
+                guard !deleting else { return }
+                deleting = true
+                Task {
+                    defer { deleting = false }
+                    do {
+                        try await ImmichClient.shared.deleteAlbum(ref.id)
+                        AlbumActions.changed()
+                        app.toast(String(localized: "Album gelöscht"))
+                        dismiss()
+                    } catch {
+                        app.toast(String(localized: "Hat nicht geklappt"))
+                    }
+                }
             }
         } message: { Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek.")) }
         .navigationDestination(isPresented: $showMap) { MapScreen(markers: markers) }
@@ -171,18 +184,26 @@ struct AlbumScreen: View {
 
     /// Seitenweise wie bei Personen (GitHub #70): große Alben zeigen die ersten Fotos sofort.
     private func load() async {
-        Task { if let found = (try? await ImmichClient.shared.albums())?.first(where: { $0.id == ref.id }) { info = found } }
+        loadGeneration += 1
+        let gen = loadGeneration
+        Task {
+            if let found = (try? await ImmichClient.shared.albums())?.first(where: { $0.id == ref.id }),
+               gen == loadGeneration {
+                info = found
+            }
+        }
         if assets == nil { loadingRest = true }
-        defer { loadingRest = false }
+        defer { if gen == loadGeneration { loadingRest = false } }
         var fresh: [Asset] = [], shown = false
         do {
             try await ImmichClient.shared.searchStream(filter: ["albumIds": ["any": [ref.id]]], order: ascending ? "asc" : "desc") { page in
+                guard gen == loadGeneration else { return }
                 fresh += page.map(\.asset)
                 // beim ersten Öffnen sofort zeigen; beim Auffrischen erst die fertige Liste tauschen (kein Springen)
                 if assets == nil || shown { assets = fresh; shown = true }
             }
-            assets = fresh
-        } catch { if assets == nil { assets = [] } }
+            if gen == loadGeneration { assets = fresh }
+        } catch { if gen == loadGeneration, assets == nil { assets = [] } }
     }
 
     // MARK: Kopf
@@ -606,6 +627,7 @@ struct NewAlbumSheet: View {
     @State private var name = ""
     @State private var ids: [String] = []
     @State private var picker = false
+    @State private var creating = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -647,7 +669,9 @@ struct NewAlbumSheet: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Erstellen"), action: create).buttonStyle(.borderedProminent)
+                    Button(String(localized: "Erstellen"), action: create)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(creating)
                 }
             }
         }
@@ -658,14 +682,22 @@ struct NewAlbumSheet: View {
     }
 
     private func create() {
+        guard !creating else { return }
+        creating = true
         let n = name.trimmingCharacters(in: .whitespaces).isEmpty ? String(localized: "Neues Album") : name.trimmingCharacters(in: .whitespaces)
         let chosen = ids
         Task {
-            if let a = try? await ImmichClient.shared.createAlbum(n, chosen) { onCreated(a) }
-            AlbumActions.changed()
+            defer { creating = false }
+            do {
+                let a = try await ImmichClient.shared.createAlbum(n, chosen)
+                onCreated(a)
+                AlbumActions.changed()
+                app.toast(String(localized: "Album „\(n)“ erstellt"))
+                dismiss()
+            } catch {
+                app.toast(String(localized: "Hat nicht geklappt"))
+            }
         }
-        app.toast(String(localized: "Album „\(n)“ erstellt"))
-        dismiss()
     }
 }
 

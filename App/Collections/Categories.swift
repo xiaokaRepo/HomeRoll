@@ -151,12 +151,7 @@ enum CategoryLoader {
             return out.sorted { $0.date < $1.date }
         default:
             guard let tag = c.tag, let id = await tagID(tag) else { return [] }
-            var out = await s(["tagIds": ["any": [id]]])
-            if c == .livePhotos {   // Live Photos kennt die Zeitleiste auch ohne Tag
-                let have = Set(out.map(\.id))
-                out += timeline.allLoaded.filter { $0.isLivePhoto && !have.contains($0.id) }
-            }
-            return out
+            return await s(["tagIds": ["any": [id]]])
         }
     }
 
@@ -429,14 +424,20 @@ struct DuplicatesScreen: View {
         .ignoresSafeArea(edges: .top)
         .background(Color.appBackground)
         .overlay(alignment: .top) { ScreenHeader(title: String(localized: "Duplikate"), subtitle: groups.map { String(localized: "\($0.count) Gruppen") } ?? "") }
-        .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") } }
+        .overlay {
+            if groups == nil { ProgressView().tint(Color.primary) }
+            else if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .task { if groups == nil { groups = (try? await ImmichClient.shared.duplicates()) ?? [] } }
         .confirmationDialog(String(localized: "Duplikate zusammenführen?"), isPresented: .init(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible) {
             Button(String(localized: "Zusammenführen")) {
                 guard let g = confirm else { return }
-                let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [g.assets[0].id]
+                let keep: [String]
+                if let suggested = g.suggestedKeepAssetIds, !suggested.isEmpty { keep = suggested }
+                else if let first = g.assets.first?.id { keep = [first] }
+                else { return }
                 Task {
                     try? await ImmichClient.shared.resolveDuplicate(g, keep: keep)
                     groups?.removeAll { $0.id == g.id }
@@ -477,6 +478,7 @@ struct ScreenHeader: View {
                     Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Schließen"))
             }
         }
         .foregroundStyle(.primary)

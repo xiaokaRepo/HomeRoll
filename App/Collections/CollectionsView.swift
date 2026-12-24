@@ -109,14 +109,10 @@ struct CollectionsView: View {
     @State private var editPinned = false
     @State private var reorder = false
     @State private var newAlbum = false
-    @State private var showBackup = false
-    @State private var showShared = false
-    @State private var confirmSignOut = false
     @State private var recentDays: [DayGroup] = []
     /// Titelbild je Tag ohne Bildschirmfotos/Dokumente (wie Apple), sonst das erste Foto des Tages
     @State private var dayCovers: [Date: String] = [:]
     @State private var trips: [Trip] = []
-    @State private var albumName = ""
 
     private var order: [Sec] {
         let saved = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
@@ -130,7 +126,7 @@ struct CollectionsView: View {
                     Color.clear.frame(height: 64)
                     ForEach(order, id: \.self) { sec in sectionView(sec) }
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, 88)
             }
             .scrollIndicators(.hidden)
             .ignoresSafeArea(edges: .bottom)
@@ -169,8 +165,6 @@ struct CollectionsView: View {
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
         .sheet(isPresented: $reorder) { SectionOrderEditor(raw: $orderRaw) }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
-        .sheet(isPresented: $showBackup) { BackupView() }
-        .sheet(isPresented: $showShared) { SharedLibraryView() }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
             Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
@@ -179,19 +173,19 @@ struct CollectionsView: View {
 
     @ViewBuilder private func sectionView(_ sec: Sec) -> some View {
         switch sec {
-        case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
-        case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
-        case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .memories: section(sec, String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
+        case .pinned: section(sec, String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
+        case .albums: section(sec, String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
         case .folders:
             if !FolderStore.shared.paths.isEmpty {
-                section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
+                section(sec, String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
             }
-        case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
-        case .featured: if !model.featured.isEmpty { section(String(localized: "Empfohlene Fotos")) { featuredRow } }
-        case .recentDays: section(String(localized: "Letzte Tage")) { recentDaysRow }
-        case .trips: if !trips.isEmpty { section(String(localized: "Reisen"), route: .allTrips) { tripsRow } }
-        case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }
-        case .others: section(String(localized: "Sonstige"), route: .allOthers) { CategoryRows(items: Category.others) }
+        case .people: section(sec, String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
+        case .featured: if !model.featured.isEmpty { section(sec, String(localized: "Empfohlene Fotos")) { featuredRow } }
+        case .recentDays: section(sec, String(localized: "Letzte Tage")) { recentDaysRow }
+        case .trips: if !trips.isEmpty { section(sec, String(localized: "Reisen"), route: .allTrips) { tripsRow } }
+        case .mediaTypes: section(sec, String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }
+        case .others: section(sec, String(localized: "Sonstige"), route: .allOthers) { CategoryRows(items: Category.others) }
         }
     }
 
@@ -208,7 +202,7 @@ struct CollectionsView: View {
                             ForEach([2, 1, 0], id: \.self) { i in
                                 Button { withAnimation(.snappy) { cardSize = i } } label: {
                                     Label([String(localized: "Klein"), String(localized: "Mittel"), String(localized: "Groß")][i],
-                                          systemImage: [cardSize == 0 ? "square.grid.4x3.fill" : "square.grid.4x3.fill",
+                                          systemImage: ["square.grid.4x3.fill",
                                                         "square.grid.3x3.fill", "square.grid.2x2.fill"][i])
                                 }
                             }
@@ -217,7 +211,7 @@ struct CollectionsView: View {
                     }
                     Button(String(localized: "Alle einblenden")) { withAnimation(.snappy) { collapsedRaw = "" } }
                     Button(String(localized: "Alle reduzieren")) {
-                        withAnimation(.snappy) { collapsedRaw = Sec.allCases.map(\.title).joined(separator: "|") }
+                        withAnimation(.snappy) { collapsedRaw = Sec.allCases.map(\.rawValue).joined(separator: "|") }
                     }
                     Divider()
                     Button(String(localized: "Neu anordnen")) { reorder = true }
@@ -234,9 +228,9 @@ struct CollectionsView: View {
 
     // MARK: Abschnitts-Gerüst (einklappbar wie in Fotos)
 
-    private func section<C: View>(_ title: String, route: CollectionRoute? = nil, edit: Bool = false,
+    private func section<C: View>(_ sec: Sec, _ title: String, route: CollectionRoute? = nil, edit: Bool = false,
                                   @ViewBuilder content: () -> C) -> some View {
-        let collapsed = collapsedRaw.split(separator: "|").contains(Substring(title))
+        let collapsed = collapsedRaw.split(separator: "|").contains { $0 == sec.rawValue || $0 == title }
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Button {
@@ -259,7 +253,7 @@ struct CollectionsView: View {
                     .buttonStyle(.plain)
                 }
                 Button {
-                    withAnimation(.snappy) { toggle(title) }
+                    withAnimation(.snappy) { toggle(sec.rawValue) }
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 15, weight: .bold))
@@ -333,13 +327,13 @@ struct CollectionsView: View {
         if model.albums.isEmpty {
             EmptyCard(icon: "rectangle.stack", title: String(localized: "Keine Alben verfügbar"),
                       text: String(localized: "Hier werden Alben angezeigt, sobald du eines erstellst oder Fotos hinzufügst."),
-                      action: (String(localized: "Erstellen"), { albumName = ""; newAlbum = true }))
+                      action: (String(localized: "Erstellen"), { newAlbum = true }))
         } else { albumsList }
     }
 
     private var albumsList: some View {
         row {
-            Button { albumName = ""; newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
+            Button { newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
             ForEach((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)) { a in
                 NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
                     SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)

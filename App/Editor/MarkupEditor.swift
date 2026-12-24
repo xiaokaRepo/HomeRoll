@@ -42,6 +42,7 @@ struct MarkupEditor: View {
     }
 
     private func fitted(_ img: CGSize, in box: CGSize) -> CGSize {
+        guard img.width > 0, img.height > 0, box.width > 0, box.height > 0 else { return .zero }
         let s = min(box.width / img.width, box.height / img.height)
         return CGSize(width: img.width * s, height: img.height * s)
     }
@@ -64,15 +65,23 @@ final class MarkupModel {
 
 private struct CanvasView: UIViewRepresentable {
     let model: MarkupModel
+    final class Coord { weak var picker: PKToolPicker? }
+    func makeCoordinator() -> Coord { Coord() }
     func makeUIView(context: Context) -> PKCanvasView {
         let c = model.canvas
         c.backgroundColor = .clear; c.isOpaque = false
         c.drawingPolicy = .anyInput          // auch mit dem Finger
         c.tool = PKInkingTool(.pen, color: .systemRed, width: 6)
+        context.coordinator.picker = model.picker
         model.picker.setVisible(true, forFirstResponder: c)
         model.picker.addObserver(c)
         DispatchQueue.main.async { c.becomeFirstResponder() }
         return c
     }
     func updateUIView(_ uiView: PKCanvasView, context: Context) {}
+    static func dismantleUIView(_ uiView: PKCanvasView, coordinator: Coord) {
+        coordinator.picker?.setVisible(false, forFirstResponder: uiView)
+        coordinator.picker?.removeObserver(uiView)
+        uiView.resignFirstResponder()
+    }
 }

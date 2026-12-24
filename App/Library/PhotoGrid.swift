@@ -58,7 +58,9 @@ final class GridCollectionView: UICollectionView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if let f = footer { f.frame = CGRect(x: 0, y: contentSize.height + 6, width: bounds.width, height: footerHeight) }
-        defer { onLayout?() }
+        defer {
+            DispatchQueue.main.async { [weak self] in self?.onLayout?() }
+        }
         guard let (index, anchor) = pending, bounds.width > 0 else { return }
         let n = numberOfItems(inSection: 0)
         guard n > 0 else { return }

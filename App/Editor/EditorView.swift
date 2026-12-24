@@ -22,6 +22,7 @@ struct EditorView: View {
     @State private var depthMode = false
     @State private var portraitPane: PortraitPane = .aperture
     @State private var focusMark: CGPoint?
+    @State private var focusTask: Task<Void, Never>?
     @State private var markingUp = false
     @State private var straightenNote: String?
     @State private var brush: Double = 0.06
@@ -101,7 +102,7 @@ struct EditorView: View {
             if let c = committed, c != session.state { undo.append(c); redo.removeAll(); committed = session.state }
         }
         .fullScreenCover(isPresented: $markingUp) {
-            if let img = session.preview {
+            if let img = session.previewWithoutMarkup ?? session.preview {
                 MarkupEditor(image: img, drawing: session.state.markup, canvas: session.state.markupCanvas) { data, size in
                     session.state.markup = data; session.state.markupCanvas = data == nil ? nil : size
                 }
@@ -109,7 +110,15 @@ struct EditorView: View {
         }
         .confirmationDialog(String(localized: "Original wiederherstellen?"), isPresented: $confirmRestore, titleVisibility: .visible) {
             Button(String(localized: "Original wiederherstellen"), role: .destructive) {
-                Task { if let a = try? await session.restore() { onDone(a) }; dismiss() }
+                Task {
+                    do {
+                        let a = try await session.restore()
+                        onDone(a)
+                        dismiss()
+                    } catch {
+                        app.toast(String(localized: "Hat nicht geklappt"))
+                    }
+                }
             }
         } message: { Text(String(localized: "Alle Änderungen an diesem Foto werden entfernt.")) }
     }
@@ -119,6 +128,8 @@ struct EditorView: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             circle("xmark") { if session.changed { confirmDiscard = true } else { dismiss() } }
+                .disabled(session.saving)
+                .accessibilityLabel(String(localized: "Abbrechen"))
                 .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
                     Button(String(localized: "Änderungen verwerfen"), role: .destructive) { dismiss() }
                 }
@@ -166,8 +177,13 @@ struct EditorView: View {
             }
             Button {
                 Task {
-                    if let a = try? await session.save() { onDone(a) }
-                    dismiss()
+                    do {
+                        let a = try await session.save()
+                        onDone(a)
+                        dismiss()
+                    } catch {
+                        app.toast(String(localized: "Hat nicht geklappt"))
+                    }
                 }
             } label: {
                 Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
@@ -176,6 +192,7 @@ struct EditorView: View {
             }
             .glassEffect(.regular.interactive(), in: .circle)
             .disabled(!session.changed || session.saving)
+            .accessibilityLabel(String(localized: "Sichern"))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
@@ -183,13 +200,6 @@ struct EditorView: View {
     }
 
     @ViewBuilder private var moreMenu: some View {
-        Button(String(localized: "Änderungen kopieren"), systemImage: "slider.horizontal.below.square.and.square.filled") { EditSession.copyEdits(session.state) }
-            .disabled(!session.state.hasColor)
-        Button(String(localized: "Änderungen einsetzen"), systemImage: "slider.horizontal.below.square.filled.and.square") {
-            if let c = EditSession.copiedEdits { session.state.pasteColor(from: c) }
-        }
-        .disabled(EditSession.copiedEdits == nil)
-        Divider()
         Button(String(localized: "Markieren"), systemImage: "pencil.tip.crop.circle") { markingUp = true }
         if session.state.markup != nil {
             Button(String(localized: "Markierungen entfernen"), systemImage: "pencil.slash", role: .destructive) {
@@ -197,12 +207,12 @@ struct EditorView: View {
             }
         }
         Divider()
-        Button("Bearbeitungen kopieren", systemImage: "doc.on.doc") {
+        Button(String(localized: "Bearbeitungen kopieren"), systemImage: "doc.on.doc") {
             app.toast(EditClipboard.copy(session.state) ? String(localized: "Bearbeitungen kopiert") : String(localized: "Nur Licht, Farbe, Filter und Stil lassen sich kopieren"))
         }
         .disabled(!(session.state.hasColor || session.state.auto))
         if let clip = EditClipboard.current {
-            Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") {
+            Button(String(localized: "Bearbeitungen einsetzen"), systemImage: "doc.on.clipboard") {
                 withAnimation {
                     EditClipboard.apply(clip, to: &session.state) { session.base.map { session.renderer.autoValues(for: $0) } ?? [:] }
                 }
@@ -211,11 +221,16 @@ struct EditorView: View {
         Divider()
         Button(String(localized: "Als Duplikat sichern"), systemImage: "plus.square.on.square") {
             Task {
-                if (try? await session.saveAsDuplicate()) != nil { app.toast(String(localized: "Als Duplikat gesichert")) }
-                dismiss()
+                do {
+                    _ = try await session.saveAsDuplicate()
+                    app.toast(String(localized: "Als Duplikat gesichert"))
+                    dismiss()
+                } catch {
+                    app.toast(String(localized: "Hat nicht geklappt"))
+                }
             }
         }
-        .disabled(!session.changed)
+        .disabled(!session.changed || session.saving)
         Divider()
         Button(String(localized: "Widerrufen"), systemImage: "arrow.uturn.backward") { undoStep() }.disabled(undo.isEmpty)
         Button(String(localized: "Wiederholen"), systemImage: "arrow.uturn.forward") { redoStep() }.disabled(redo.isEmpty)
@@ -223,7 +238,7 @@ struct EditorView: View {
             Divider()
             if session.changed {
                 Button(String(localized: "Alle Änderungen verwerfen"), systemImage: "arrow.counterclockwise") {
-                    withAnimation { session.state = session.initial }
+                    withAnimation { session.state = session.initial; aspect = .free; straightenNote = nil }
                 }
             }
             if session.canRestore {
@@ -574,7 +589,11 @@ struct EditorView: View {
         let c = session.state.crop
         session.state.focus = CGPoint(x: c.minX + u * c.width, y: c.minY + v * c.height)
         withAnimation(.snappy) { focusMark = p }
-        Task { try? await Task.sleep(for: .seconds(1.2)); withAnimation { focusMark = nil } }
+        focusTask?.cancel()
+        focusTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { withAnimation { focusMark = nil } }
+        }
     }
 
     /// „4.5“, „16“ – Punkt als Trenner auch auf Deutsch, ab 10 ohne Nachkommastelle (wie Fotos)
@@ -980,10 +999,18 @@ struct CropCanvas: View {
                     if c < 2 { let ny = min(max(0, r.minY + dy), r.maxY - minS); r.size.height = r.maxY - ny; r.origin.y = ny }
                     else { r.size.height = min(max(minS, r.height + dy), 1 - r.minY) }
                     if let a = aspect {
-                        // Format halten: Höhe aus Breite ableiten (im Pixel-Verhältnis des Bildes)
+                        // Format halten: Höhe aus Breite ableiten und bei vertikalem Anschlag Breite zurückrechnen
                         let wantH = r.width * fit.width / a / fit.height
-                        if c < 2 { r.origin.y = r.maxY - min(wantH, r.maxY) }
-                        r.size.height = min(wantH, 1 - r.minY)
+                        let maxH = c < 2 ? r.maxY : (1 - r.minY)
+                        if wantH > maxH {
+                            r.size.height = maxH
+                            let clampedW = maxH * fit.height * a / fit.width
+                            if c % 2 == 0 { r.origin.x = r.maxX - clampedW }
+                            r.size.width = clampedW
+                        } else {
+                            r.size.height = wantH
+                        }
+                        if c < 2 { r.origin.y = r.maxY - r.size.height }
                     }
                     onChange(r)
                 }
@@ -991,6 +1018,7 @@ struct CropCanvas: View {
     }
 
     private func fitted(_ img: CGSize, in box: CGSize) -> CGRect {
+        guard img.width > 0, img.height > 0, box.width > 0, box.height > 0 else { return .zero }
         let s = min(box.width / img.width, box.height / img.height)
         let w = img.width * s, h = img.height * s
         return CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)

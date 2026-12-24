@@ -334,7 +334,7 @@ private final class SlitView: UIView {
 
     func setFrames(_ f: [UIImage]) {
         if f.isEmpty {
-            strip.forEach { $0.isHidden = true }
+            strip.forEach { $0.isHidden = true; $0.image = nil }
             image.isHidden = false
             return
         }

@@ -285,6 +285,7 @@ struct AssetThumb: View {
                 if !cache.canLoad(id) { return }
                 for attempt in 0..<2 {
                     if let img = await cache.load(id, size) {
+                        if Task.isCancelled { return }
                         withAnimation(.easeOut(duration: 0.15)) { image = img }
                         return
                     }

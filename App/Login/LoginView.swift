@@ -8,6 +8,8 @@ struct LoginView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var busy = false
+    @State private var busyMode: LoginMode?
+    private enum LoginMode { case password, sso }
     @State private var error: String?
     /// Anmeldearten des eingegebenen Servers (SSO-Knopf, Passwortfelder) – nil, solange unbekannt
     @State private var options: ImmichClient.LoginOptions?
@@ -27,49 +29,54 @@ struct LoginView: View {
         ZStack {
             LinearGradient(colors: [Color.loginTop, Color.appBackground], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
-            VStack(spacing: 18) {
-                Spacer()
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 64)).symbolRenderingMode(.multicolor)
-                Text(String(localized: "HomeRoll")).font(.system(size: 40, weight: .bold))
-                Text(String(localized: "Deine Mediathek auf deinem eigenen Server")).foregroundStyle(.secondary)
-                VStack(spacing: 12) {
-                    field(String(localized: "Server, z. B. https://fotos.example.com"), text: $server, icon: "server.rack")
-                        .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
-                    if options?.password != false {
-                        field(String(localized: "E-Mail"), text: $email, icon: "person")
-                            .textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
-                        HStack {
-                            Image(systemName: "lock").frame(width: 24).foregroundStyle(.secondary)
-                            SecureField(String(localized: "Passwort"), text: $password).textContentType(.password)
+            ScrollView {
+                VStack(spacing: 18) {
+                    Spacer(minLength: 48)
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 64)).symbolRenderingMode(.multicolor)
+                    Text(String(localized: "HomeRoll")).font(.system(size: 40, weight: .bold))
+                    Text(String(localized: "Deine Mediathek auf deinem eigenen Server")).foregroundStyle(.secondary)
+                    VStack(spacing: 12) {
+                        field(String(localized: "Server, z. B. https://fotos.example.com"), text: $server, icon: "server.rack")
+                            .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                        if options?.password != false {
+                            field(String(localized: "E-Mail"), text: $email, icon: "person")
+                                .textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
+                            HStack {
+                                Image(systemName: "lock").frame(width: 24).foregroundStyle(.secondary)
+                                SecureField(String(localized: "Passwort"), text: $password).textContentType(.password)
+                            }
+                            .padding(.horizontal, 18).frame(height: 54)
+                            .glassEffect(.regular, in: .capsule)
                         }
-                        .padding(.horizontal, 18).frame(height: 54)
-                        .glassEffect(.regular, in: .capsule)
                     }
-                }
-                .padding(.top, 20)
-                if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
-                if options?.password != false {
-                    Button { Task { await login() } } label: {
-                        Group { if busy { ProgressView() } else { Text(String(localized: "Anmelden")).font(.headline) } }
-                            .frame(maxWidth: .infinity, minHeight: 54)
+                    .padding(.top, 20)
+                    if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+                    if options?.password != false {
+                        Button { Task { await login() } } label: {
+                            Group { if busyMode == .password { ProgressView() } else { Text(String(localized: "Anmelden")).font(.headline) } }
+                                .frame(maxWidth: .infinity, minHeight: 54)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .disabled(busy || email.isEmpty || password.isEmpty)
                     }
-                    .buttonStyle(.glassProminent)
-                    .disabled(busy || email.isEmpty || password.isEmpty)
-                }
-                if let o = options, o.sso {
-                    // SSO wie in der Immich-App; Knopftext kommt vom Server (z. B. „Login with PixelUnion“).
-                    // Ohne Passwort-Anmeldung ist es der Hauptknopf.
-                    if o.password {
-                        ssoButton(o).buttonStyle(.glass)
-                    } else {
-                        ssoButton(o).buttonStyle(.glassProminent)
+                    if let o = options, o.sso {
+                        // SSO wie in der Immich-App; Knopftext kommt vom Server (z. B. „Login with PixelUnion“).
+                        // Ohne Passwort-Anmeldung ist es der Hauptknopf.
+                        if o.password {
+                            ssoButton(o).buttonStyle(.glass)
+                        } else {
+                            ssoButton(o).buttonStyle(.glassProminent)
+                        }
                     }
+                    Spacer(minLength: 48)
                 }
-                Spacer(); Spacer()
+                .frame(maxWidth: 520)   // iPad: Formular nicht über die ganze Breite
+                .padding(.horizontal, 28)
+                .frame(minHeight: 560)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 520)   // iPad: Formular nicht über die ganze Breite
-            .padding(.horizontal, 28)
+            .scrollDismissesKeyboard(.interactively)
         }
         // Nach dem Tippen der Adresse kurz warten, dann die Anmeldearten des Servers abfragen
         .task(id: server) {
@@ -84,7 +91,7 @@ struct LoginView: View {
     private func ssoButton(_ o: ImmichClient.LoginOptions) -> some View {
         Button { Task { await loginSSO() } } label: {
             Group {
-                if busy && !o.password { ProgressView() } else {
+                if busyMode == .sso { ProgressView() } else {
                     Label(o.ssoTitle ?? String(localized: "Mit SSO anmelden"), systemImage: "person.badge.key").font(.headline)
                 }
             }
@@ -103,7 +110,7 @@ struct LoginView: View {
     }
 
     private func loginSSO() async {
-        busy = true; error = nil; defer { busy = false }
+        busy = true; busyMode = .sso; error = nil; defer { busy = false; busyMode = nil }
         do {
             let flow = try await ImmichClient.shared.ssoStart(server: server)
             let callback = try await webAuth.authenticate(using: flow.url, callbackURLScheme: ImmichClient.ssoScheme,
@@ -119,7 +126,7 @@ struct LoginView: View {
     }
 
     private func login() async {
-        busy = true; error = nil; defer { busy = false }
+        busy = true; busyMode = .password; error = nil; defer { busy = false; busyMode = nil }
         do {
             let r = try await ImmichClient.shared.login(server: server, email: email, password: password)
             app.userName = r.name

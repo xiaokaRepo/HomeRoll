@@ -215,6 +215,7 @@ struct PinnedScreen: View {
                 ForEach(items, id: \.self) { p in PinCard(item: p, model: model) }
             }
             .padding(20)
+            .padding(.bottom, 76)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.cardSide, (width - 40 - CGFloat(n - 1) * 16) / CGFloat(n))

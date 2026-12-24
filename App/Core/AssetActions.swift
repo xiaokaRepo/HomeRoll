@@ -453,13 +453,23 @@ struct SlideshowView: View {
     @State private var index = 0
     @State private var zoom = false
     @State private var paused = false
+    @State private var zoomTask: Task<Void, Never>?
     private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let photos = assets.filter(\.isImage)
         ZStack {
             Color.black.ignoresSafeArea()
-            if !photos.isEmpty {
+            if photos.isEmpty {
+                VStack(spacing: 16) {
+                    ContentUnavailableView(String(localized: "Keine Fotos"), systemImage: "photo.on.rectangle")
+                        .foregroundStyle(.white)
+                    Button { dismiss() } label: {
+                        Text(String(localized: "Schließen")).font(.headline).padding(.horizontal, 24).frame(height: 44)
+                    }
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                }
+            } else {
                 AssetThumb(id: photos[index % photos.count].id, size: .preview)
                     .aspectRatio(photos[index % photos.count].ratio, contentMode: .fit)
                     .scaleEffect(zoom ? 1.08 : 1)
@@ -467,7 +477,7 @@ struct SlideshowView: View {
                     .id(index)
                     .transition(.opacity)
             }
-            if paused {
+            if paused && !photos.isEmpty {
                 VStack {
                     HStack {
                         Spacer()
@@ -475,6 +485,7 @@ struct SlideshowView: View {
                             Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
                         }
                         .glassEffect(.regular.interactive(), in: .circle)
+                        .accessibilityLabel(String(localized: "Schließen"))
                     }
                     Spacer()
                     Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
@@ -485,13 +496,19 @@ struct SlideshowView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation { paused.toggle() } }
+        .onTapGesture { if !photos.isEmpty { withAnimation { paused.toggle() } } }
         .statusBarHidden()
         .onAppear { zoom = true }
+        .onDisappear { zoomTask?.cancel() }
         .onReceive(timer) { _ in
             guard !paused, photos.count > 1 else { return }
             withAnimation(.easeInOut(duration: 0.9)) { index += 1 }
-            zoom = false; DispatchQueue.main.async { zoom = true }
+            zoom = false
+            zoomTask?.cancel()
+            zoomTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                if !Task.isCancelled && !paused { zoom = true }
+            }
         }
     }
 }

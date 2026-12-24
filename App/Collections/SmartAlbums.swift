@@ -126,7 +126,9 @@ struct SmartAlbumEditor: View {
             }
             .task(id: album.conditions) {
                 try? await Task.sleep(for: .milliseconds(400))
-                preview = (try? await ImmichClient.shared.search(filter: album.filter, size: 1000))?.count
+                guard !Task.isCancelled else { return }
+                let count = (try? await ImmichClient.shared.search(filter: album.filter, size: 1000))?.count
+                if !Task.isCancelled { preview = count }
             }
         }
     }

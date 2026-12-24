@@ -267,6 +267,7 @@ struct CardGridScreen: View {
                 }
             }
             .padding(20)
+            .padding(.bottom, 76)
         }
         .background(Color.appBackground)
         .navigationTitle(title)
@@ -307,6 +308,7 @@ struct PeopleScreen: View {
                 }
             }
             .padding(20)
+            .padding(.bottom, 76)
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Personen"))
@@ -429,7 +431,7 @@ extension PersonMenu {
             birthday = Calendar.current.date(from: DateComponents(year: y, month: m, day: d))
         }
         if !fields.isEmpty {
-            let id = person.id, name = fields["name"] as? String, birth = fields["birthDate"] as? String
+            let id = person.id, name = fields["name"], birth = fields["birthDate"]
             Task {
                 var f: [String: Any] = [:]
                 if let name { f["name"] = name }
@@ -472,7 +474,7 @@ struct FaceReviewSheet: View {
                     HStack(spacing: 14) {
                         Button { answer(false) } label: { Text(String(localized: "Nein")).frame(maxWidth: .infinity).frame(height: 50) }
                             .buttonStyle(.bordered).tint(.primary)
-                        Button { answer(true) } label: { Text("Ja").bold().frame(maxWidth: .infinity).frame(height: 50) }
+                        Button { answer(true) } label: { Text(String(localized: "Ja")).bold().frame(maxWidth: .infinity).frame(height: 50) }
                             .buttonStyle(.borderedProminent)
                     }
                     .padding(.horizontal, 30)
@@ -567,9 +569,16 @@ struct MergePeopleSheet: View {
                                 isPresented: $confirm, titleVisibility: .visible) {
                 Button(String(localized: "Zusammenführen")) {
                     let ids = Array(chosen)
-                    Task { try? await ImmichClient.shared.mergePeople(into: target.id, ids) }
-                    app.toast(String(localized: "Zusammengeführt"))
-                    dismiss(); done()
+                    Task {
+                        do {
+                            try await ImmichClient.shared.mergePeople(into: target.id, ids)
+                            app.toast(String(localized: "Zusammengeführt"))
+                            done()
+                            dismiss()
+                        } catch {
+                            app.toast(String(localized: "Hat nicht geklappt"))
+                        }
+                    }
                 }
             } message: { Text(String(localized: "Alle Fotos dieser Personen erscheinen danach unter einem Namen.")) }
         }
@@ -621,6 +630,7 @@ struct MapScreen: View {
                     Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Zurück"))
                 Spacer()
                 Text(String(localized: "Karte")).font(.system(size: 17, weight: .semibold))
                     .padding(.horizontal, 16).frame(height: 40).glassEffect(.regular, in: .capsule)

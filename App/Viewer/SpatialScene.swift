@@ -61,7 +61,7 @@ struct SpatialSceneView: View {
         }
         .overlay(alignment: .bottom) {
             Text(motion.isDeviceMotionAvailable ? String(localized: "iPhone neigen") : String(localized: "Zum Neigen ziehen"))
-                .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 30)
+                .font(.footnote).foregroundStyle(.white.opacity(0.75)).padding(.bottom, 30)
         }
         .onAppear(perform: startMotion)
         .task {
@@ -85,7 +85,7 @@ struct SpatialSceneView: View {
         motion.startDeviceMotionUpdates(to: .main) { m, _ in
             guard let m else { return }
             if reference == nil { reference = m.attitude.copy() as? CMAttitude }
-            let a = m.attitude.copy() as! CMAttitude
+            guard let a = m.attitude.copy() as? CMAttitude else { return }
             if let r = reference { a.multiply(byInverseOf: r) }
             // ±20° Neigung = voller Ausschlag; geglättet, sonst zittert das Bild mit der Hand
             let t = CGSize(width: max(-1, min(1, a.roll / 0.35)), height: max(-1, min(1, a.pitch / 0.35)))

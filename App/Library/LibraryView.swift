@@ -231,7 +231,7 @@ struct LibraryHeader: View {
                 Text(String(localized: "Mediathek"))
                     .font(.system(size: 34, weight: .bold))
                     .lineLimit(1)
-                Text(app.filter != .all ? app.filter.title : status ?? subtitle)
+                Text(app.filter != .all ? L(app.filter.title) : status ?? subtitle)
                     .font(.system(size: 16, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -250,6 +250,7 @@ struct LibraryHeader: View {
                                     Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .semibold))
                                         .foregroundStyle(.primary).frame(width: 46, height: 44).contentShape(.rect)
                                 }
+                                .accessibilityLabel(String(localized: "Filter"))
                                 SelectionMenuButton()
                             }
                             .padding(.horizontal, 4)
@@ -259,6 +260,7 @@ struct LibraryHeader: View {
                                     .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
                             }
                             .glassEffect(.regular.interactive(), in: .circle)
+                            .accessibilityLabel(String(localized: "Abbrechen"))
                         }
                     }
                 } else {
@@ -273,6 +275,7 @@ struct LibraryHeader: View {
                                     .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
                             }
                             .glassEffect(.regular.interactive(), in: .circle)
+                            .accessibilityLabel(String(localized: "Filter"))
                             Button { withAnimation(.snappy) { app.selecting = true } } label: {
                                 Text(String(localized: "Auswählen"))
                                     .font(.system(size: 16, weight: .semibold))
@@ -411,10 +414,22 @@ private struct BackupStatusButton: View {
     }
 }
 
-/// 保持兼容：去掉模糊材质遮罩，顶部/底部不再产生滑动毛玻璃模糊层。
+/// 轻量顶部渐变遮罩（无毛玻璃材质开销），保证浅/深色下悬浮标题与按钮始终清晰可读。
 struct TopBlur: View {
     var opacity: Double = 1
-    var body: some View { Color.clear.allowsHitTesting(false) }
+    var body: some View {
+        LinearGradient(
+            colors: [
+                Color.appBackground.opacity(0.72 * opacity),
+                Color.appBackground.opacity(0.28 * opacity),
+                .clear
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: 120)
+        .allowsHitTesting(false)
+    }
 }
 
 struct BottomBlur: View {
@@ -441,10 +456,8 @@ struct AllGrid: View {
     private func reveal() {
         guard let id = app.revealID else { return }
         Task { @MainActor in
-            // Monat evtl. noch nicht geladen → kurz nachladen lassen
-            for _ in 0..<20 where cellIndex[id] == nil {
+            if cellIndex[id] == nil {
                 await timeline.loadAll()
-                try? await Task.sleep(for: .milliseconds(100))
             }
             // Objekt liegt in einem Stapel und ist nicht die sichtbare Fassung → zur sichtbaren springen
             var target = id
@@ -547,7 +560,7 @@ struct AllGrid: View {
                     if query.list == nil { ProgressView().tint(Color.primary) }
                     else if query.list?.isEmpty == true {
                         ContentUnavailableView(String(localized: "Keine Objekte"), systemImage: app.filter.icon,
-                                               description: Text(String(localized: "Für „\(app.filter.title)“ gibt es nichts.")))
+                                               description: Text(String(localized: "Für „\(L(app.filter.title))“ gibt es nichts.")))
                     }
                 }
             }
@@ -557,7 +570,7 @@ struct AllGrid: View {
                     Button { withAnimation(.snappy) { app.filter = .all } } label: {
                         HStack(spacing: 8) {
                             Image(systemName: app.filter.icon)
-                            Text(String(localized: "Gefiltert: \(app.filter.title)")).font(.system(size: 15, weight: .semibold))
+                            Text(String(localized: "Gefiltert: \(L(app.filter.title))")).font(.system(size: 15, weight: .semibold))
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
                         .foregroundStyle(.primary)

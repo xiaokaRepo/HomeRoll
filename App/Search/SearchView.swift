@@ -27,8 +27,18 @@ enum SearchToken: Hashable, Identifiable {
     case folder(String)
     case category(Category)
     case year(Int)
-    /// gleichnamige Ordner an verschiedenen Stellen sind verschiedene Treffer
-    var id: String { if case .folder(let p) = self { "folder:" + p } else { title } }
+    var id: String {
+        switch self {
+        case .person(let id, _): "person:\(id)"
+        case .place(let p): "place:\(p)"
+        case .country(let c): "country:\(c)"
+        case .area(let n, let lat, let lon, _): "area:\(n):\(lat),\(lon)"
+        case .album(let id, _): "album:\(id)"
+        case .folder(let p): "folder:\(p)"
+        case .category(let c): "cat:\(c.rawValue)"
+        case .year(let y): "year:\(y)"
+        }
+    }
     var title: String {
         switch self {
         case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): FolderStore.name(p); case .country(let c): CountryName.de(c); case .area(let n, _, _, _): n
@@ -89,7 +99,7 @@ struct SearchView: View {
     }
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
     private var active: Bool { !trimmed.isEmpty || !tokens.isEmpty }
-    private var key: String { tokens.map(\.title).joined(separator: "|") + "#" + mode.rawValue + "#" + trimmed }
+    private var key: String { tokens.map(\.id).joined(separator: "|") + "#" + mode.rawValue + "#" + trimmed }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -106,7 +116,7 @@ struct SearchView: View {
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
         .actionSheets($sheet)
-        .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
+        .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() }.padding(.top, 56) }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task {
             mode = app.searchMode
@@ -394,7 +404,7 @@ struct SearchView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { if searching && resultKey != key { ProgressView().padding(.top, 240) } }
+        .overlay { if searching && resultKey != key { ProgressView().tint(Color.primary) } }
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {
@@ -414,28 +424,33 @@ struct SearchView: View {
     private var chosen: [Asset] { (result.text + result.photos).filter { selected.contains($0.id) } }
 
     private var selectionBar: some View {
-        HStack(spacing: 12) {
-            Button { Task { await ShareService.share(Array(selected), app: app) } } label: {
-                Image(systemName: "square.and.arrow.up").frame(width: 54, height: 54).contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(selected.isEmpty)
-            Menu {
-                AssetMenu(assets: chosen, style: .selection, present: { sheet = $0 }) { endSelection() }
-            } label: {
-                Text(SelectionText.make(chosen, count: selected.count))
-                    .font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 54)
-            }
-            .disabled(selected.isEmpty)
-            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 54, height: 54) }
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Button { Task { await ShareService.share(Array(selected), app: app) } } label: {
+                    Image(systemName: "square.and.arrow.up").frame(width: 54, height: 54).contentShape(.rect)
+                }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .disabled(selected.isEmpty)
+                .accessibilityLabel(String(localized: "Teilen"))
+                Menu {
+                    AssetMenu(assets: chosen, style: .selection, present: { sheet = $0 }) { endSelection() }
+                } label: {
+                    Text(SelectionText.make(chosen, count: selected.count))
+                        .font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 54)
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .disabled(selected.isEmpty)
+                Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 54, height: 54) }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel(String(localized: "Löschen"))
+            }
         }
         .font(.system(size: 20, weight: .medium))
         .foregroundStyle(.primary)
         .buttonStyle(.plain)
         .padding(.horizontal, 20).padding(.bottom, 6)
-        .confirmationDialog("", isPresented: $confirmDelete) {
+        .confirmationDialog(String(localized: "\(AssetActions.noun(chosen)) löschen"), isPresented: $confirmDelete, titleVisibility: .hidden) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
                 AssetActions.delete(Array(selected), timeline: timeline); endSelection()
             }
@@ -523,6 +538,7 @@ struct SearchView: View {
         let have = Set(result.photos.map(\.id))
         result.photos += page.items.map(\.asset).filter { !have.contains($0.id) }
         result.next = page.next
+        SearchResultCache.shared.set("\(timeline.version)#\(k)", result)
     }
 }
 
@@ -559,7 +575,10 @@ struct SearchPlan {
     static func make(_ q: String, cities: [String], people: [PersonDTO], forced: Category?, countries: [String] = []) async -> SearchPlan {
         var p = SearchPlan()
         var rest = q
-        func take(_ word: String) { rest = rest.replacingOccurrences(of: word, with: " ", options: [.caseInsensitive]) }
+        func take(_ word: String) {
+            let pattern = "\\b\(NSRegularExpression.escapedPattern(for: word))\\b"
+            rest = rest.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+        }
 
         // Kategorie (Belege, Screenshots, Selfies …)
         // nur Kategorien mit Server-Filter; „Hund“ (Haustiere) usw. bleibt Freitext für die KI-Suche,
@@ -810,7 +829,7 @@ struct FlowLayout: Layout {
             if x > 0 && x + sz.width > width { x = 0; y += rowH + spacing; rowH = 0 }
             pts.append(CGPoint(x: x, y: y)); x += sz.width + spacing; rowH = max(rowH, sz.height); maxX = max(maxX, x)
         }
-        return (pts, CGSize(width: maxX - spacing, height: y + rowH))
+        return (pts, CGSize(width: max(0, maxX - spacing), height: y + rowH))
     }
 }
 
@@ -822,7 +841,7 @@ enum CountryName {
     private static let fixed = ["Turkey": "Türkei", "Türkiye": "Türkei", "United Arab Emirates": "Vereinigte Arabische Emirate",
                                 "United States": "USA", "United Kingdom": "Großbritannien", "Czechia": "Tschechien"]
     private static let byName: [String: String] = {
-        let en = Locale(identifier: "en_US"), de = Locale.autoupdatingCurrent
+        let en = Locale(identifier: "en_US"), de = Locale(identifier: german ? "de_DE" : "en_US")
         var m: [String: String] = [:]
         for r in Locale.Region.isoRegions {
             if let e = en.localizedString(forRegionCode: r.identifier), let d = de.localizedString(forRegionCode: r.identifier) { m[e] = d }
