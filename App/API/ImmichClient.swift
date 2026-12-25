@@ -95,6 +95,7 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
         token = r.accessToken
         UserDefaults.standard.set(url.absoluteString, forKey: "serverURL")
         Keychain.set(r.accessToken, for: "accessToken")
+        AppGroup.saveAccess(.init(server: url.absoluteString, token: r.accessToken))
     }
 
     // MARK: Anmeldung per SSO (OAuth) – wie die Immich-App. Nötig bei Servern ohne Passwort-Anmeldung, z. B. bei

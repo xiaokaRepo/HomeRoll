@@ -7,15 +7,35 @@ enum AppGroup {
     static let base = "group.org.homeroll.app"
     static let id: String = {
         let info = Bundle.main.infoDictionary ?? [:]
-        // AltStore-Quelltext: Bundle.Info.appGroups = "ALTAppGroups" (geprüft 05.11.2026); zur Sicherheit jeden
-        // Eintrag durchsuchen, falls SideStore den Schlüssel anders nennt
-        let lists = [info["ALTAppGroups"]] + info.values.map { Optional($0) }
         var candidates: [String] = []
-        for case let list as [String] in lists.compactMap({ $0 }) { candidates += list.filter { $0.hasPrefix(base) } }
+        // 1) AltStore/SideStore 写入的组名（如 ALTAppGroups）
+        let lists = [info["ALTAppGroups"]] + info.values.map { Optional($0) }
+        for case let list as [String] in lists.compactMap({ $0 }) {
+            candidates += list.filter { $0.hasPrefix("group.") && !$0.contains("*") }
+        }
+        // 2) 开发者证书自签时，从 embedded.mobileprovision 读取实际授予的 App Group
+        candidates += provisionAppGroups()
+        // 3) 工程默认组名兜底
         candidates += [base]
-        // die Gruppe nehmen, auf die diese Installation wirklich Zugriff hat (ohne Berechtigung liefert iOS nil)
-        return candidates.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil } ?? base
+        // 优先匹配包含 base 的组名，其次任一实际可访问的组名
+        var unique: [String] = []
+        for g in candidates where !unique.contains(g) { unique.append(g) }
+        let ordered = unique.filter { $0.hasPrefix(base) } + unique.filter { !$0.hasPrefix(base) }
+        return ordered.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil } ?? base
     }()
+
+    /// 解析签名描述文件中的 `com.apple.security.application-groups` 列表（忽略通配符）。
+    private static func provisionAppGroups() -> [String] {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex) else { return [] }
+        let xml = data[start.lowerBound..<end.upperBound]
+        guard let plist = try? PropertyListSerialization.propertyList(from: xml, options: [], format: nil) as? [String: Any],
+              let ent = plist["Entitlements"] as? [String: Any],
+              let groups = ent["com.apple.security.application-groups"] as? [String] else { return [] }
+        return groups.filter { $0.hasPrefix("group.") && !$0.contains("*") }
+    }
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) }
 
     /// Server + Token für die Teilen-Erweiterung (nur eine Datei im Gruppen-Ordner, bei Abmelden gelöscht).

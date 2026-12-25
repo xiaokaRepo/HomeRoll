@@ -167,7 +167,15 @@ struct ShareView: View {
             .navigationTitle(String(localized: "Fotos")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Abbrechen"), action: close).disabled(model.running) } }
         }
-        .onAppear { if model.access == nil { model.error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden.") } }
+        .onAppear {
+            if model.access == nil {
+                if AppGroup.container == nil {
+                    model.error = String(localized: "未检测到可用的 App Group 共享容器，请在开发者证书重签时为主 App 和 Share 扩展同时开启相同的 App Group。")
+                } else {
+                    model.error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden.")
+                }
+            }
+        }
     }
     private var title: String {
         let n = model.providers.count
