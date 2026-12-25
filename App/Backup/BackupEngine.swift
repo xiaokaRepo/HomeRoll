@@ -30,7 +30,7 @@ final class BackupEngine {
         #endif
     }
     var wifiOnly = UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true { didSet { save() } }
-    var fullLibrary = UserDefaults.standard.bool(forKey: "backup.full") { didSet { save() } }
+    var fullLibrary = UserDefaults.standard.bool(forKey: "backup.full") { didSet { save(); LocalPending.shared.refresh() } }
     /// Großer Hintergrund-Lauf nur am Ladekabel (vorher immer so); aus = auch im Akkubetrieb, wenn iOS es zulässt
     var chargingOnly = UserDefaults.standard.bool(forKey: "backup.chargingOnly") { didSet { save(); schedule() } }
     /// Gerade übertragene iPhone-Fotos und ihr Fortschritt (0…1) – für die Ringe auf den Kacheln.
@@ -51,7 +51,7 @@ final class BackupEngine {
     /// Während eines Laufs kam ein neues Foto dazu → danach gleich noch einmal
     @ObservationIgnored private var rerun = false
     /// Bis hierher ist die Mediathek schon auf dem Server (eigener Import); nil = ganze Mediathek sichern.
-    var importCutoff = UserDefaults.standard.object(forKey: "backup.importCutoff") as? Date { didSet { save() } }
+    var importCutoff = UserDefaults.standard.object(forKey: "backup.importCutoff") as? Date { didSet { save(); LocalPending.shared.refresh() } }
     var lastRun = UserDefaults.standard.object(forKey: "backup.lastRun") as? Date
     /// Für welchen Server der Nutzer dem Backup zugestimmt hat (GitHub-Issue #11): nichts wird hochgeladen, bevor er
     /// einmal „Backup einschalten“ gewählt hat, und nach einem Serverwechsel wird erneut gefragt.
@@ -261,10 +261,12 @@ final class BackupEngine {
         opts.includeHiddenAssets = true
         opts.includeAllBurstAssets = true
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        if !fullLibrary, let cutoff = importCutoff { opts.predicate = NSPredicate(format: "creationDate >= %@", cutoff as NSDate) }
+        let cutoff = (!fullLibrary ? importCutoff : nil)
+        if let cutoff { opts.predicate = NSPredicate(format: "creationDate >= %@", cutoff as NSDate) }
         let result = PHAsset.fetchAssets(with: opts)
         var todo: [PHAsset] = []
         result.enumerateObjects { a, _, _ in
+            if let cutoff, (a.creationDate ?? .distantPast) < cutoff { return }
             if a.mediaType == .image || a.mediaType == .video, self.state[a.localIdentifier] == nil { todo.append(a) }
         }
         total = todo.count
@@ -312,8 +314,9 @@ final class BackupEngine {
                     return out
                 }
                 guard !pairs.isEmpty else { continue }
-                for (id, sum) in pairs { knownChecksums[id] = sum }
-                if let matches = try? await api.bulkUploadCheckBatch(pairs), !matches.isEmpty {
+                if let matches = try? await api.bulkUploadCheckBatch(pairs) {
+                    // 仅在批量查重请求成功返回后才缓存校验和，防止超时/失败时吞错跳过单条查重直接上传
+                    for (id, sum) in pairs { knownChecksums[id] = sum }
                     for (lid, remoteID) in matches {
                         let e = Entry(remote: remoteID, edited: nil, editedAt: nil)
                         state[lid] = e
@@ -535,7 +538,13 @@ final class BackupEngine {
         }
         let created = ISO8601DateFormatter().string(from: a.creationDate ?? Date())
         let modified = ISO8601DateFormatter().string(from: a.modificationDate ?? a.creationDate ?? Date())
-        var fields = ["fileCreatedAt": created, "fileModifiedAt": modified, "filename": name ?? res.originalFilename]
+        var fields = [
+            "deviceAssetId": "\(a.localIdentifier)-\(kind)",
+            "deviceId": "homeroll-ios",
+            "fileCreatedAt": created,
+            "fileModifiedAt": modified,
+            "filename": name ?? res.originalFilename
+        ]
         fields.merge(extra) { $1 }
         if UIApplication.shared.applicationState == .active {
             let (req, factory) = try api.prepareStreamUpload(file: file, filename: name ?? res.originalFilename,
