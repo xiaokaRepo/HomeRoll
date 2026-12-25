@@ -1164,22 +1164,7 @@ final class EditSession {
         }
         if state.isIdentity { return try await restore() }
         // Licht/Farbe → volle Auflösung rechnen, als neue Fassung hochladen und mit dem Original stapeln.
-        guard let ourl = api.originalURL(originalID, edited: false) else { throw APIError.badURL }
-        let data = try await api.data(ourl)
-        let s = state, r = renderer
-        let key = s.keyFrame == nil ? nil : await liveFrame(at: s.keyFrame!, preview: false)
-        var cleanedFull: CIImage?
-        if !s.cleanup.isEmpty, let src = key ?? CIImage(data: data, options: [.applyOrientationProperty: true]) {
-            cleanedFull = await Self.serverClean(src, s.cleanup, r)
-            if cleanedFull == nil { throw APIError.http(0, String(localized: "Bereinigen in voller Auflösung fehlgeschlagen")) }
-        }
-        let jpeg = await Task.detached(priority: .userInitiated) { () -> Data? in
-            guard let full = cleanedFull ?? key ?? CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-            let depth = s.hasPortrait ? DepthMaps(data: data) : nil
-            return r.jpeg(r.apply(full, s, disparity: depth), originalData: data)
-        }.value
-        guard let jpeg else { throw APIError.http(0, String(localized: "Bild konnte nicht berechnet werden")) }
-        let orig = try await api.asset(originalID)
+        let (jpeg, orig) = try await renderFullJPEG()
         let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + Category.editedSuffix + ".jpg"
         let newID = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
         Self.keepCaptureTime(newID, of: orig)
@@ -1219,6 +1204,17 @@ final class EditSession {
     func saveAsDuplicate() async throws -> Asset {
         saving = true; defer { saving = false }
         let api = ImmichClient.shared
+        let (jpeg, orig) = try await renderFullJPEG()
+        let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
+        let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
+        Self.keepCaptureTime(id, of: orig)
+        try? await api.tag([id], with: "Kategorie/Bearbeitet")
+        return try await api.asset(id).asset
+    }
+
+    /// 共享高分辨率渲染链路（原图下载 + Live 关键帧 + 服务端消除 + JPEG 编码）。
+    private func renderFullJPEG() async throws -> (jpeg: Data, orig: AssetDTO) {
+        let api = ImmichClient.shared
         guard let ourl = api.originalURL(originalID, edited: false) else { throw APIError.badURL }
         let data = try await api.data(ourl)
         let s = state, r = renderer
@@ -1235,11 +1231,7 @@ final class EditSession {
         }.value
         guard let jpeg else { throw APIError.http(0, String(localized: "Bild konnte nicht berechnet werden")) }
         let orig = try await api.asset(originalID)
-        let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
-        let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
-        Self.keepCaptureTime(id, of: orig)
-        try? await api.tag([id], with: "Kategorie/Bearbeitet")
-        return try await api.asset(id).asset
+        return (jpeg, orig)
     }
 
     // „Änderungen kopieren/einsetzen“ – bleibt bis zum nächsten Kopieren gespeichert

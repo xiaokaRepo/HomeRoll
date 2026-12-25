@@ -708,36 +708,56 @@ struct PhotoPicker: View {
     let onDone: ([String]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(TimelineStore.self) private var timeline
+    @Environment(AppModel.self) private var app
     @State private var chosen: Set<String> = []
     @State private var order: [String] = []
+    @State private var grid = GridController()
 
     var body: some View {
-        let list = timeline.allLoaded
+        let filtered = timeline.allLoaded.filter { !exclude.contains($0.id) }
+        let items = filtered.map { GridItemRef.asset($0, bucket: "") }
         NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
-                    ForEach(list) { a in
-                        let already = exclude.contains(a.id)
-                        Button { toggle(a.id) } label: {
-                            GridCell(asset: a, selected: already || chosen.contains(a.id))
-                                .opacity(already ? 0.4 : 1)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(already)
-                    }
-                }
-                .padding(.bottom, 20)
-            }
-            .defaultScrollAnchor(.bottom)
+            PhotoGrid(
+                items: items,
+                columns: 3,
+                topInset: 0,
+                controller: grid,
+                fit: false,
+                selection: chosen,
+                highlight: nil,
+                me: app.userID,
+                onTop: { _ in },
+                onShow: { _ in },
+                onColumns: { _ in },
+                onOpen: { i, _ in
+                    guard i < filtered.count else { return }
+                    toggle(filtered[i].id)
+                },
+                onToggle: toggle,
+                onSelect: { newSet in
+                    let removed = chosen.subtracting(newSet)
+                    let added = newSet.subtracting(chosen)
+                    order.removeAll { removed.contains($0) }
+                    for id in added where !order.contains(id) { order.append(id) }
+                    chosen = newSet
+                },
+                menu: { _ in UIMenu(children: []) },
+                autoplay: false,
+                showsScrollIndicator: true
+            )
             .background(Color.appBackground)
             .navigationTitle(chosen.isEmpty ? String(localized: "Objekte auswählen") : chosen.count == 1 ? String(localized: "1 Objekt ausgewählt") : String(localized: "\(chosen.count) Objekte ausgewählt"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(String(localized: "Abbrechen"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { onDone(order.filter(chosen.contains)); dismiss() } label: { Image(systemName: "checkmark") }
                         .buttonStyle(.borderedProminent)
                         .disabled(chosen.isEmpty)
+                        .accessibilityLabel(String(localized: "Fertig"))
                 }
             }
         }

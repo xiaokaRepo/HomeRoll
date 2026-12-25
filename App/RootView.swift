@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @State private var backupConsent = false
+    @State private var startupTasks: [Task<Void, Never>] = []
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Namespace private var zoom
@@ -35,9 +36,12 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
             if timeline.buckets.isEmpty { await timeline.showCached() }
-            Task { await ImmichClient.shared.prepareVideo() }
-            Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
-            Task { try? await Task.sleep(for: .seconds(4)); await UpdateCheck.shared.run() }
+            startupTasks.forEach { $0.cancel() }
+            startupTasks = [
+                Task { await ImmichClient.shared.prepareVideo() },
+                Task { await LockedFolder.lock() },   // falls die App mit offenem gesperrten Ordner beendet wurde
+                Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { await UpdateCheck.shared.run() } }
+            ]
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
                 app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
@@ -54,7 +58,10 @@ struct RootView: View {
             WidgetFeeder.syncAccess()
             OfflineSync.shared.timeline = timeline
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
-            Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
+            startupTasks.append(Task {
+                try? await Task.sleep(for: .seconds(12))
+                if !Task.isCancelled { await WidgetFeeder.update(timeline: timeline) }
+            })
             OfflineSync.shared.kick()
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
@@ -71,6 +78,10 @@ struct RootView: View {
         .onChange(of: app.tab) { _, newTab in
             app.endSelection()
             if newTab == .library { LibraryChromeState.shared.enterLibrary() }
+        }
+        .onDisappear {
+            startupTasks.forEach { $0.cancel() }
+            startupTasks.removeAll()
         }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in

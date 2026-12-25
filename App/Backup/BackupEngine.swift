@@ -373,7 +373,7 @@ final class BackupEngine {
             // nur wenn sich die Bearbeitung seit dem letzten Hochladen geändert hat
             let stamp = a.modificationDate ?? Date()
             if let done = e.editedAt, done >= stamp { continue }
-            if e.edited != nil, e.editedAt == nil { e.editedAt = stamp; state[lid] = e; saveState(); continue }   // Altbestand: nichts doppelt
+            if e.edited != nil, e.editedAt == nil { e.editedAt = stamp; state[lid] = e; appendWAL(lid, e); continue }   // Altbestand: nichts doppelt
             current = main.originalFilename; uploading[lid] = 0
             defer { uploading[lid] = nil }
             var x: [String: String] = [:]
@@ -391,7 +391,7 @@ final class BackupEngine {
                 if let previous = e.edited, previous != r.id { try? await api.trash([previous]) }
             }
             e.edited = r.id; e.editedAt = stamp; state[lid] = e
-            saveState()
+            appendWAL(lid, e)
             uploaded += r.isNew ? 1 : 0
         }
         LocalPending.shared.reloadSoon()

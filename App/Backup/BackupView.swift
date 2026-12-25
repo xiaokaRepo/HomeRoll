@@ -3,7 +3,13 @@ import SwiftUI
 /// Einstellungen und Fortschritt des iPhone-Backups (aus dem Konto-Menü in „Sammlungen“).
 struct BackupView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(TimelineStore.self) private var timeline
+    @Environment(AppModel.self) private var app
     @State private var engine = BackupEngine.shared
+
+    private var latestServerDate: Date? {
+        timeline.allLoaded.last?.date ?? timeline.buckets.last?.monthDate
+    }
 
     var body: some View {
         @Bindable var engine = engine
@@ -44,8 +50,20 @@ struct BackupView: View {
                         get: { engine.importCutoff != nil },
                         set: { engine.importCutoff = $0 ? Calendar.current.startOfDay(for: .now) : nil }))
                     if let cutoff = engine.importCutoff {
-                        DatePicker(String(localized: "Übernommen bis"), selection: Binding(get: { cutoff }, set: { engine.importCutoff = $0 }),
+                        DatePicker(String(localized: "开始备份日期"), selection: Binding(get: { cutoff }, set: { engine.importCutoff = $0 }),
                                    in: ...Date.now, displayedComponents: .date)
+                        if let latest = latestServerDate {
+                            Button {
+                                engine.importCutoff = Calendar.current.startOfDay(for: latest)
+                                app.toast(String(localized: "已填入服务器最新照片日期"))
+                            } label: {
+                                LabeledContent(String(localized: "填入服务器最新照片日期")) {
+                                    Text(latest.formatted(date: .abbreviated, time: .omitted))
+                                        .font(.footnote.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                         Toggle(String(localized: "Ganze Mediathek prüfen"), isOn: $engine.fullLibrary)
                     }
                 } footer: {
@@ -57,14 +75,6 @@ struct BackupView: View {
                 }
                 FreeUpSection()
                 OfflineSection()
-                Section {
-                    ShareLink(item: PerfLog.url, preview: SharePreview("Leistungsprotokoll")) {
-                        Label(String(localized: "Leistungsprotokoll teilen"), systemImage: "waveform.path.ecg")
-                    }
-                    Button(String(localized: "Protokoll leeren"), role: .destructive) { PerfLog.clear() }
-                } header: { Text(String(localized: "Leistung")) } footer: {
-                    Text(String(localized: "Die App merkt sich, wann sie hängt oder beim Scrollen ruckelt – ohne Fotos oder Namen. Schick das Protokoll, wenn etwas langsam ist."))
-                }
                 if !engine.problems.isEmpty {
                     Section(String(localized: "Nicht gesichert (\(engine.problems.count))")) {
                         ForEach(Array(engine.problems.prefix(50).enumerated()), id: \.offset) { _, msg in Text(msg).font(.footnote) }

@@ -98,30 +98,30 @@ final class ProfileStatsModel {
     var heatmap: HeatmapData = .empty
     var loaded = false
 
-    private static let coreQueues: [(key: String, title: String)] = [
-        ("thumbnailGeneration", "缩略图"),
-        ("metadataExtraction", "元数据"),
-        ("smartSearch", "智能搜索"),
-        ("faceDetection", "人脸检测"),
-        ("ocr", "文字 OCR"),
-        ("videoConversion", "视频转码"),
-    ]
+    private static var coreQueues: [(key: String, title: String)] { [
+        ("thumbnailGeneration", String(localized: "缩略图")),
+        ("metadataExtraction", String(localized: "元数据")),
+        ("smartSearch", String(localized: "智能搜索")),
+        ("faceDetection", String(localized: "人脸检测")),
+        ("ocr", String(localized: "文字 OCR")),
+        ("videoConversion", String(localized: "视频转码")),
+    ] }
 
-    private static let extraQueueTitles: [String: String] = [
-        "facialRecognition": "人脸聚类",
-        "duplicateDetection": "重复检测",
-        "backgroundTask": "后台任务",
-        "storageTemplateMigration": "路径迁移",
-        "migration": "数据迁移",
-        "search": "搜索索引",
+    private static var extraQueueTitles: [String: String] { [
+        "facialRecognition": String(localized: "人脸聚类"),
+        "duplicateDetection": String(localized: "重复检测"),
+        "backgroundTask": String(localized: "后台任务"),
+        "storageTemplateMigration": String(localized: "路径迁移"),
+        "migration": String(localized: "数据迁移"),
+        "search": String(localized: "搜索索引"),
         "sidecar": "Sidecar",
-        "library": "图库扫描",
-        "notifications": "通知推送",
-        "backupDatabase": "库备份",
-        "workflow": "工作流",
-        "integrityCheck": "完整性",
-        "editor": "图像编辑",
-    ]
+        "library": String(localized: "图库扫描"),
+        "notifications": String(localized: "通知推送"),
+        "backupDatabase": String(localized: "库备份"),
+        "workflow": String(localized: "工作流"),
+        "integrityCheck": String(localized: "完整性"),
+        "editor": String(localized: "图像编辑"),
+    ] }
 
     func load() async {
         let client = ImmichClient.shared
@@ -200,7 +200,7 @@ final class ProfileStatsModel {
                 let c = counts[key] ?? 0
                 let m = cal.component(.month, from: d)
                 if row == 0 && m != lastMonth {
-                    labels.append((col, "\(m)月"))
+                    labels.append((col, d.formatted(.dateTime.month(.abbreviated))))
                     lastMonth = m
                 }
                 if c > 0 { active += 1; total += c; if c > maxCount { maxCount = c } }
@@ -237,12 +237,12 @@ struct CaptureHeatmapCard: View {
                     Image(systemName: "flame")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Text("拍摄热力图")
+                    Text(String(localized: "拍摄热力图"))
                         .font(.subheadline.weight(.semibold))
                 }
                 Spacer(minLength: 8)
                 if let s = selected {
-                    Text("\(s.date.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits))) · \(s.count) 张")
+                    Text(String(localized: "\(s.date.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits))) · \(s.count) 张"))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.green)
                         .padding(.horizontal, 8)
@@ -250,7 +250,7 @@ struct CaptureHeatmapCard: View {
                         .background(Capsule().fill(Color.green.opacity(0.14)))
                         .transition(.opacity)
                 } else {
-                    Text("近 \(data.weeks) 周 · \(data.activeDays) 天 · \(data.totalPhotos.formatted()) 张")
+                    Text(String(localized: "近 \(data.weeks) 周 · \(data.activeDays) 天 · \(data.totalPhotos.formatted()) 张"))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -303,19 +303,19 @@ struct CaptureHeatmapCard: View {
             // 底部图例
             HStack(spacing: 4) {
                 Spacer()
-                Text("少").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(String(localized: "少")).font(.system(size: 10)).foregroundStyle(.tertiary)
                 ForEach([0, 1, 3, 7, 14], id: \.self) { level in
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                         .fill(Self.color(for: level))
                         .frame(width: 9, height: 9)
                 }
-                Text("多").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(String(localized: "多")).font(.system(size: 10)).foregroundStyle(.tertiary)
             }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("拍摄热力图，近 \(data.weeks) 周活跃 \(data.activeDays) 天，共 \(data.totalPhotos) 张")
-        .accessibilityHint("轻点日期格可查看当天拍摄张数")
+        .accessibilityLabel(String(localized: "拍摄热力图，近 \(data.weeks) 周活跃 \(data.activeDays) 天，共 \(data.totalPhotos) 张"))
+        .accessibilityHint(String(localized: "轻点日期格可查看当天拍摄张数"))
     }
 
     private static func color(for count: Int) -> Color {
@@ -346,9 +346,9 @@ struct ServerStatusCard: View {
     }
 
     private var workerSummaryText: String {
-        if activeCount > 0 { return "\(activeCount) 项处理中" }
-        if failedCount > 0 { return "\(failedCount) 项失败" }
-        return "全部空闲"
+        if activeCount > 0 { return String(localized: "\(activeCount) 项处理中") }
+        if failedCount > 0 { return String(localized: "\(failedCount) 项失败") }
+        return String(localized: "全部空闲")
     }
 
     private func storageTint(_ pct: Double) -> Color {
@@ -367,7 +367,7 @@ struct ServerStatusCard: View {
                             Image(systemName: "internaldrive")
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.secondary)
-                            Text("存储占用")
+                            Text(String(localized: "存储占用"))
                                 .font(.subheadline.weight(.semibold))
                         }
                         Spacer(minLength: 8)
@@ -388,12 +388,12 @@ struct ServerStatusCard: View {
                     .frame(height: 6.5)
 
                     HStack(spacing: 6) {
-                        Text(String(format: "已用 %.1f%% · 剩余 %@", pct, storage.diskAvailable))
+                        Text(String(localized: "已用 \(String(format: "%.1f", pct))% · 剩余 \(storage.diskAvailable)"))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.tertiary)
                         Spacer(minLength: 4)
                         if let ss = serverStats, (ss.usageByUser?.count ?? 0) > 1 {
-                            Text("全服 \((ss.photos + ss.videos).formatted()) 项")
+                            Text(String(localized: "全服 \((ss.photos + ss.videos).formatted()) 项"))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
@@ -412,7 +412,7 @@ struct ServerStatusCard: View {
                             Circle()
                                 .fill(workerSummaryColor)
                                 .frame(width: 7, height: 7)
-                            Text("后台任务")
+                            Text(String(localized: "后台任务"))
                                 .font(.subheadline.weight(.semibold))
                         }
                         Spacer()
@@ -447,10 +447,10 @@ private struct WorkerChip: View {
     }
 
     private var statusText: String {
-        if item.isPaused { return "已暂停" }
+        if item.isPaused { return String(localized: "已暂停") }
         if item.pending > 0 { return "\(item.pending)" }
-        if item.failed > 0 { return "\(item.failed) 失败" }
-        return "空闲"
+        if item.failed > 0 { return String(localized: "\(item.failed) 失败") }
+        return String(localized: "空闲")
     }
 
     var body: some View {
