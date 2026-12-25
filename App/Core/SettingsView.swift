@@ -22,6 +22,7 @@ struct SettingsView: View {
     @State private var confirmClearSearch = false
     @State private var cacheBytes: Int64 = 0
     @State private var stats = ProfileStatsModel()
+    @State private var lastHeatmapVersion = -1
 
     private var serverHostText: String {
         guard let url = ImmichClient.shared.baseURL else { return String(localized: "Nicht angemeldet") }
@@ -341,6 +342,7 @@ struct SettingsView: View {
             }
             .task {
                 stats.rebuildHeatmap(from: timeline.allLoaded)
+                lastHeatmapVersion = timeline.version
                 async let loadStats: Void = stats.load()
                 async let loadCache: Int64 = Task.detached {
                     Int64(OfflineStore.shared.bytes(.thumbnail) + OfflineStore.shared.bytes(.preview))
@@ -348,9 +350,18 @@ struct SettingsView: View {
                 cacheBytes = await loadCache
                 await loadStats
                 stats.rebuildHeatmap(from: timeline.allLoaded)
+                lastHeatmapVersion = timeline.version
             }
-            .onChange(of: timeline.version) { _, _ in
+            .onChange(of: timeline.version) { _, v in
+                // 仅在「我的」可见时重算热力图，避免隐藏状态下切换 Tab 或后台加载抢主线程
+                guard !embedded || app.tab == .profile else { return }
                 stats.rebuildHeatmap(from: timeline.allLoaded)
+                lastHeatmapVersion = v
+            }
+            .onChange(of: app.tab) { _, tab in
+                guard embedded, tab == .profile, timeline.version != lastHeatmapVersion else { return }
+                stats.rebuildHeatmap(from: timeline.allLoaded)
+                lastHeatmapVersion = timeline.version
             }
             .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button(String(localized: "Abmelden"), role: .destructive) {

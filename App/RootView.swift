@@ -3,6 +3,8 @@ import SwiftUI
 struct RootView: View {
     @State private var backupConsent = false
     @State private var startupTasks: [Task<Void, Never>] = []
+    /// 已访问过的 Tab 常驻内存（仅隐藏不销毁），切换图库/精选集/我的零重建零卡顿并保留滚动位置。
+    @State private var visitedTabs: Set<Tab> = [.library]
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Namespace private var zoom
@@ -12,15 +14,24 @@ struct RootView: View {
         @Bindable var app = app
         ZStack {
             Color.appBackground.ignoresSafeArea()
-            Group {
-                switch app.tab {
-                case .library: LibraryView()
-                case .collections: CollectionsView()
-                case .profile: SettingsView(embedded: true)
-                }
+            LibraryView()
+                .opacity(app.tab == .library ? 1 : 0)
+                .allowsHitTesting(app.tab == .library)
+                .accessibilityHidden(app.tab != .library)
+            if visitedTabs.contains(.collections) {
+                CollectionsView()
+                    .opacity(app.tab == .collections ? 1 : 0)
+                    .allowsHitTesting(app.tab == .collections)
+                    .accessibilityHidden(app.tab != .collections)
             }
-            .environment(\.zoomNamespace, zoom)
+            if visitedTabs.contains(.profile) {
+                SettingsView(embedded: true)
+                    .opacity(app.tab == .profile ? 1 : 0)
+                    .allowsHitTesting(app.tab == .profile)
+                    .accessibilityHidden(app.tab != .profile)
+            }
         }
+        .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) {
             Group {
                 if app.selecting { SelectionBar() } else { BottomBar() }
@@ -75,7 +86,8 @@ struct RootView: View {
             }
             #endif
         }
-        .onChange(of: app.tab) { _, newTab in
+        .onChange(of: app.tab, initial: true) { _, newTab in
+            visitedTabs.insert(newTab)
             app.endSelection()
             if newTab == .library { LibraryChromeState.shared.enterLibrary() }
         }
@@ -319,7 +331,7 @@ struct BottomBar: View {
             showMinimizedIcon = !app.tabsExpanded
         }
         .onChange(of: app.tab) { _, t in
-            highlightedTab = t
+            if highlightedTab != t { highlightedTab = t }
         }
         .onChange(of: app.tabsExpanded) { _, expanded in
             animate(expanded: expanded)
@@ -370,18 +382,18 @@ struct BottomBar: View {
         let changed = (app.tab != t)
         if changed {
             // 1. 先让选中胶囊在展开的导航栏内顺滑滑动到位
-            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.10)) {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.24, bounce: 0.08)) {
                 highlightedTab = t
             }
             collapseTask = Task { @MainActor in
-                // 2. 等一拍让胶囊滑出并避免首帧页面挂载与胶囊动画争抢主线程
-                try? await Task.sleep(for: .milliseconds(70))
+                // 2. 留出轻微间隔让选中胶囊先动起来（已常驻的 Tab 切换为 0ms 无卡顿）
+                try? await Task.sleep(for: .milliseconds(45))
                 guard !Task.isCancelled else { return }
                 var tx = Transaction()
                 tx.disablesAnimations = true
                 withTransaction(tx) { app.tab = t }
                 // 3. 短暂视觉确认后再无回弹收拢胶囊
-                try? await Task.sleep(for: .milliseconds(190))
+                try? await Task.sleep(for: .milliseconds(175))
                 guard !Task.isCancelled else { return }
                 app.tabsExpanded = false
             }
