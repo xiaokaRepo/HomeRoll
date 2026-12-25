@@ -509,9 +509,18 @@ struct AllGrid: View {
                   onOpen: { i, rect in
                       guard i < items.count, case .asset(let a, _) = items[i] else { return }
                       zoomRect = rect
-                      // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
-                      let all = app.libraryCustomized ? (query.list ?? []) : timeline.allLoaded + timeline.localAssets.sorted { $0.date < $1.date }
-                      app.open(all, at: all.firstIndex { $0.id == a.id } ?? 0, from: rect, owner: "library")
+                      // Nur ±500 Fenster um das angetippte Foto aufbauen statt 5.000–80.000 Elemente zu kopieren
+                      let lo = max(0, i - 500), hi = min(items.count - 1, i + 500)
+                      var slice: [Asset] = []
+                      slice.reserveCapacity(hi - lo + 1)
+                      var startIndex = 0
+                      for k in lo...hi {
+                          if case .asset(let x, _) = items[k] {
+                              if x.id == a.id { startIndex = slice.count }
+                              slice.append(x)
+                          }
+                      }
+                      app.open(slice, at: startIndex, from: rect, owner: "library")
                   },
                   onToggle: { app.toggle($0) },
                   onSelect: { app.selected = $0.filter { !$0.hasPrefix(LocalPending.prefix) } },

@@ -31,6 +31,9 @@ struct ViewerView: View {
     @State private var blackLevel: Double = 1
     /// Hinflug aus der Kachel startet, sobald die Bildschirmgröße bekannt ist
     @State private var flyInPending = false
+    /// Erst nach Abschluss des Hinflugs Nachbarseiten (±1), Vorschauleiste und Prefetch aufbauen –
+    /// vermeidet 5× parallele Bild-Dekodierung & Layout-Stall beim Antippen.
+    @State private var neighborsReady = false
     /// Deckkraft von Foto und Leisten (ohne Kachel: Ein-/Ausblenden statt Flug)
     @State private var shown: Double = 0
     @Environment(\.dismiss) private var dismiss
@@ -52,7 +55,10 @@ struct ViewerView: View {
             _flyRect = State(initialValue: from)
             _flyImage = State(initialValue: img)
             _flyInPending = State(initialValue: true)
+            _neighborsReady = State(initialValue: false)
             _shown = State(initialValue: 1)
+        } else {
+            _neighborsReady = State(initialValue: true)
         }
         _blackLevel = State(initialValue: 0)
     }
@@ -63,8 +69,9 @@ struct ViewerView: View {
     }
     private var windowAssets: ArraySlice<Asset> {
         guard !assets.isEmpty else { return [] }
-        let lo = max(0, windowCenter - 2)
-        let hi = min(assets.count - 1, windowCenter + 2)
+        let radius = neighborsReady ? 1 : 0
+        let lo = max(0, windowCenter - radius)
+        let hi = min(assets.count - 1, windowCenter + radius)
         guard lo <= hi else { return [] }
         return assets[lo...hi]
     }
@@ -119,7 +126,7 @@ struct ViewerView: View {
                     if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
                     Spacer()
                     if a.isVideo, !video.unplayable { VideoControls(video: video).padding(.bottom, 6) }
-                    if assets.count > 1 || a.isVideo {
+                    if neighborsReady && (assets.count > 1 || a.isVideo) {
                         ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
                             stripScrubbing = on
                             if !on { settled(selection) }
@@ -146,10 +153,14 @@ struct ViewerView: View {
             }
         }
         .onChange(of: video.playing) { _, p in if !p { withAnimation(.easeInOut(duration: 0.2)) { chrome = true } } }
-        .onDisappear { video.stop(); Orientation.set(.portrait) }
+        .onDisappear { prefetchTask?.cancel(); video.stop(); Orientation.set(.portrait) }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
-        .onAppear { Orientation.set(.allButUpsideDown); ViewerZoom.zoomed = false }
-        .onChange(of: editing != nil || showInfo || sheet != nil, initial: true) { _, busy in
+        // (erst nach Hinflug aktivieren, um Fenster-Relayout während der Öffnen-Animation zu vermeiden)
+        .onChange(of: neighborsReady, initial: true) { _, ready in
+            if ready, editing == nil, !showInfo, sheet == nil { Orientation.set(.allButUpsideDown) }
+        }
+        .onAppear { ViewerZoom.zoomed = false }
+        .onChange(of: editing != nil || showInfo || sheet != nil) { _, busy in
             Orientation.set(busy ? .portrait : .allButUpsideDown)
         }
         // Text/Objekte im Foto erkennen, sobald es gezeigt wird (500ms verzögert, damit die Öffnen-Animation flüssig bleibt)
@@ -202,9 +213,14 @@ struct ViewerView: View {
 
     /// Hinflug: von der Kachel auf die eingepasste Größe, Schwarz blendet mit ein; danach übernimmt die Seite.
     private func flyIn() {
-        guard let a = current, screen.width > 0, screen.height > 0 else { flyRect = nil; blackLevel = 1; return }
-        withAnimation(.spring(duration: 0.36, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero); blackLevel = 1 } completion: {
-            flyRect = nil; flyImage = nil
+        guard let a = current, screen.width > 0, screen.height > 0 else {
+            flyRect = nil; blackLevel = 1; neighborsReady = true; return
+        }
+        withAnimation(.spring(duration: 0.30, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero); blackLevel = 1 } completion: {
+            flyRect = nil
+            flyImage = nil
+            neighborsReady = true
+            prefetchNeighbors(around: selection)
         }
     }
 
@@ -219,25 +235,30 @@ struct ViewerView: View {
                       width: size.width, height: size.height)
     }
 
-    /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten + ±2 Nachbarn vorladen.
+    /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten + Nachbarn verzögert vorladen.
     private func settled(_ id: String) {
         guard !id.isEmpty else { return }
         if let i = indexMap[id], i != windowCenter { windowCenter = i }
-        RecentStore.add(id, to: .recentlyViewed)
         if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
-        prefetchNeighbors(around: id)
+        Task(priority: .utility) {
+            if !neighborsReady { try? await Task.sleep(for: .milliseconds(320)) }
+            await MainActor.run { RecentStore.add(id, to: .recentlyViewed) }
+        }
+        if neighborsReady { prefetchNeighbors(around: id) }
     }
 
     private func prefetchNeighbors(around id: String) {
         prefetchTask?.cancel()
         guard let i = indexMap[id], !Connectivity.shared.serverOffline else { return }
-        let neighbors = [i + 1, i - 1, i + 2, i - 2]
+        let neighbors = [i + 1, i - 1, i + 2]
             .filter { $0 >= 0 && $0 < assets.count }
             .map { assets[$0] }
             .filter { $0.isImage }
             .map(\.id)
         guard !neighbors.isEmpty else { return }
         prefetchTask = Task(priority: .utility) {
+            // Kurz warten, damit das aktuelle Foto zuerst dekodiert/angezeigt wird
+            try? await Task.sleep(for: .milliseconds(180))
             for nid in neighbors {
                 if Task.isCancelled { return }
                 if ImageCache.shared.get("\(nid)-preview") == nil {
