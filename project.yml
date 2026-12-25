@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.0.38"
-    CURRENT_PROJECT_VERSION: "39"
+    MARKETING_VERSION: "1.0.39"
+    CURRENT_PROJECT_VERSION: "40"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -49,6 +49,7 @@ targets:
         NSPhotoLibraryAddUsageDescription: "Damit Fotos vom Server auf dem iPhone gespeichert werden können."
         NSFaceIDUsageDescription: "Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst."
         NSLocalNetworkUsageDescription: "Verbindung zu deinem Fotoserver im Heimnetz."
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: org.homeroll.app
             CFBundleURLSchemes: [homeroll]

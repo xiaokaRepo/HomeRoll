@@ -137,7 +137,12 @@ struct RootView: View {
     }
 
     private func open(_ url: URL) {
-            guard url.scheme == "homeroll", let id = url.pathComponents.dropFirst().first else { return }
+            guard url.scheme == "homeroll" else { return }
+            if url.host == "backup" {
+                app.viewer = nil; app.showSearch = false; app.showBackup = true
+                return
+            }
+            guard let id = url.pathComponents.dropFirst().first else { return }
             app.viewer = nil; app.showSearch = false
             if url.host == "album" || url.host == "person" {
                 let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""

@@ -237,10 +237,23 @@ final class BackupEngine {
         guard !running, !hardOff, !paused, !needsConsent else { return }
         problems = []; total = 0; finished = 0; uploaded = 0; duplicates = 0; failed = 0; current = ""
         phase = .scanning
+        BackupActivityController.start(phase: .scanning, total: 0)
         let auth = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard auth == .authorized || auth == .limited else { phase = .failed(String(localized: "Kein Zugriff auf Fotos – in den Einstellungen erlauben.")); return }
+        guard auth == .authorized || auth == .limited else {
+            let msg = String(localized: "Kein Zugriff auf Fotos – in den Einstellungen erlauben.")
+            phase = .failed(msg)
+            BackupActivityController.finish(phase: .failed, finished: 0, total: 0, uploaded: 0, duplicates: 0, failed: 0, message: msg)
+            BackupNotifications.notifyFailed(msg)
+            return
+        }
         let api = ImmichClient.shared
-        guard let me = try? await api.me() else { phase = .failed(String(localized: "Server nicht erreichbar")); return }
+        guard let me = try? await api.me() else {
+            let msg = String(localized: "Server nicht erreichbar")
+            phase = .failed(msg)
+            BackupActivityController.finish(phase: .failed, finished: 0, total: 0, uploaded: 0, duplicates: 0, failed: 0, message: msg)
+            BackupNotifications.notifyFailed(msg)
+            return
+        }
         loadState(user: me.id)
 
         let opts = PHFetchOptions()
@@ -259,6 +272,11 @@ final class BackupEngine {
         await Self.sweepLeftovers()
         await repairTags(api)
         phase = .uploading
+        if total > 0 {
+            BackupActivityController.update(phase: .uploading, finished: 0, total: total, uploaded: 0, duplicates: 0, failed: 0, currentFile: "", force: true)
+        } else {
+            BackupActivityController.finish(phase: .done, finished: 0, total: 0, uploaded: 0, duplicates: 0, failed: 0)
+        }
 
         // Mehrere gleichzeitig: auf langen Strecken mit Paketverlust bringt eine einzelne Verbindung nur einen
         // Bruchteil der Leitung (siehe `parallelUploads`). Reihenfolge bleibt grob nach Aufnahmedatum.
@@ -305,7 +323,14 @@ final class BackupEngine {
                     }
                 }
             }
-            if !dupIDs.isEmpty { list.removeAll { dupIDs.contains($0.localIdentifier) } }
+            if !dupIDs.isEmpty {
+                list.removeAll { dupIDs.contains($0.localIdentifier) }
+                BackupActivityController.update(
+                    phase: .uploading, finished: finished, total: total,
+                    uploaded: uploaded, duplicates: duplicates, failed: failed,
+                    currentFile: "", force: true
+                )
+            }
         }
         var next = 0
         var heldVideos: [PHAsset] = []
@@ -340,7 +365,14 @@ final class BackupEngine {
         current = ""
         lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
         storedPending = max(0, total - uploaded - duplicates); UserDefaults.standard.set(storedPending, forKey: "backup.pending")
-        phase = Task.isCancelled ? .idle : .done
+        if Task.isCancelled {
+            phase = .idle
+            BackupActivityController.endImmediately()
+        } else {
+            phase = .done
+            BackupActivityController.finish(phase: .done, finished: finished, total: total, uploaded: uploaded, duplicates: duplicates, failed: failed)
+            BackupNotifications.notifyFinished(uploaded: uploaded, duplicates: duplicates, failed: failed)
+        }
     }
 
     // MARK: Bearbeitungen aus Fotos nachziehen (Änderungs-Token, ab iOS 16)
@@ -432,6 +464,11 @@ final class BackupEngine {
             problems.append("\(name): \(error.localizedDescription)")
         }
         finished += 1
+        BackupActivityController.update(
+            phase: .uploading, finished: finished, total: total,
+            uploaded: uploaded, duplicates: duplicates, failed: failed,
+            currentFile: name
+        )
         return false
     }
 

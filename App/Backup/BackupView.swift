@@ -6,6 +6,8 @@ struct BackupView: View {
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
     @State private var engine = BackupEngine.shared
+    @State private var liveActivityEnabled = BackupActivityController.enabled
+    @State private var notifyEnabled = BackupNotifications.enabled
 
     private var latestServerDate: Date? {
         timeline.allLoaded.last?.date ?? timeline.buckets.last?.monthDate
@@ -42,6 +44,20 @@ struct BackupView: View {
                 Section {
                     Toggle(String(localized: "Fotos sichern"), isOn: $engine.enabled)
                     Toggle(String(localized: "Nur im WLAN"), isOn: $engine.wifiOnly)
+                    Toggle(String(localized: "灵动岛与锁屏进度"), isOn: $liveActivityEnabled)
+                        .onChange(of: liveActivityEnabled) { _, on in BackupActivityController.enabled = on }
+                    Toggle(String(localized: "备份完成提醒"), isOn: Binding(
+                        get: { notifyEnabled },
+                        set: { on in
+                            Task {
+                                let result = await BackupNotifications.set(on)
+                                notifyEnabled = result
+                                if on && !result {
+                                    app.toast(String(localized: "请在系统设置中允许通知"))
+                                }
+                            }
+                        }
+                    ))
                 } footer: {
                     Text(String(localized: "Neue Fotos und Videos landen auf deinem eigenen Server – im Hintergrund, wenn das iPhone nachts am Strom hängt, und sobald du die App öffnest. Auf dem iPhone wird nur gelöscht, wenn du unten „Speicher freigeben“ wählst."))
                 }
