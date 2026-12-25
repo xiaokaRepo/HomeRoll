@@ -261,11 +261,12 @@ struct CaptureHeatmapCard: View {
                 ZStack(alignment: .leading) {
                     Color.clear.frame(height: 12)
                     ForEach(data.monthLabels, id: \.column) { item in
+                        let rawOffset = CGFloat(item.column) * (cellWidth + Self.cellSpacing)
                         Text(item.label)
                             .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .fixedSize()
-                            .offset(x: CGFloat(item.column) * (cellWidth + Self.cellSpacing))
+                            .offset(x: min(rawOffset, max(0, containerWidth - 36)))
                     }
                 }
 
@@ -303,13 +304,13 @@ struct CaptureHeatmapCard: View {
             // 底部图例
             HStack(spacing: 4) {
                 Spacer()
-                Text(String(localized: "少")).font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(String(localized: "少")).font(.system(size: 10)).foregroundStyle(.secondary)
                 ForEach([0, 1, 3, 7, 14], id: \.self) { level in
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                         .fill(Self.color(for: level))
                         .frame(width: 9, height: 9)
                 }
-                Text(String(localized: "多")).font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(String(localized: "多")).font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -390,12 +391,12 @@ struct ServerStatusCard: View {
                     HStack(spacing: 6) {
                         Text(String(localized: "已用 \(String(format: "%.1f", pct))% · 剩余 \(storage.diskAvailable)"))
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                         Spacer(minLength: 4)
                         if let ss = serverStats, (ss.usageByUser?.count ?? 0) > 1 {
                             Text(String(localized: "全服 \((ss.photos + ss.videos).formatted()) 项"))
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -454,24 +455,23 @@ private struct WorkerChip: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-                Text(item.title)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(statusText)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(item.pending > 0 || item.failed > 0 ? dotColor : .secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-
+        HStack(spacing: 6) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+            Text(item.title)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(statusText)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(item.pending > 0 || item.failed > 0 ? dotColor : .secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) {
             if item.pending > 0 {
                 let ratio: CGFloat = item.active > 0 ? 0.6 : 0.25
                 GeometryReader { geo in
@@ -485,7 +485,7 @@ private struct WorkerChip: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(0.038))
+                .fill(Color.appFill)
         )
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }

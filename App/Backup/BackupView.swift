@@ -1,16 +1,26 @@
 import SwiftUI
+import UIKit
+import UserNotifications
 
 /// Einstellungen und Fortschritt des iPhone-Backups (aus dem Konto-Menü in „Sammlungen“).
 struct BackupView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
     @State private var engine = BackupEngine.shared
     @State private var liveActivityEnabled = BackupActivityController.enabled
     @State private var notifyEnabled = BackupNotifications.enabled
+    @State private var showNotifySettingsAlert = false
 
     private var latestServerDate: Date? {
-        timeline.allLoaded.last?.date ?? timeline.buckets.last?.monthDate
+        guard let raw = timeline.allLoaded.max(by: { $0.date < $1.date })?.date
+                ?? timeline.buckets.max(by: { $0.monthDate < $1.monthDate })?.monthDate else { return nil }
+        // Asset.date / monthDate 使用 UTC 墙上时钟语义，转为当前时区自然日并钳制到 <= now
+        let comps = Calendar.wall.dateComponents([.year, .month, .day], from: raw)
+        let localDay = Calendar.current.date(from: comps).map { Calendar.current.startOfDay(for: $0) }
+            ?? Calendar.current.startOfDay(for: raw)
+        return min(localDay, Calendar.current.startOfDay(for: .now))
     }
 
     var body: some View {
@@ -53,7 +63,7 @@ struct BackupView: View {
                                 let result = await BackupNotifications.set(on)
                                 notifyEnabled = result
                                 if on && !result {
-                                    app.toast(String(localized: "请在系统设置中允许通知"))
+                                    showNotifySettingsAlert = true
                                 }
                             }
                         }
@@ -102,7 +112,32 @@ struct BackupView: View {
             .navigationTitle(String(localized: "Backup & Offline"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
+            .overlay(alignment: .top) { ToastBadge() }
             .onChange(of: engine.enabled) { engine.schedule() }
+            .task { await syncNotifyState() }
+            .onChange(of: scenePhase) { _, p in
+                if p == .active { Task { await syncNotifyState() } }
+            }
+            .alert(String(localized: "请在系统设置中允许通知"), isPresented: $showNotifySettingsAlert) {
+                Button(String(localized: "打开设置")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button(String(localized: "Abbrechen"), role: .cancel) {}
+            }
+        }
+    }
+
+    private func syncNotifyState() async {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        switch status {
+        case .authorized, .provisional, .ephemeral:
+            notifyEnabled = BackupNotifications.enabled
+        case .denied, .notDetermined:
+            notifyEnabled = false
+        @unknown default:
+            notifyEnabled = BackupNotifications.enabled
         }
     }
 

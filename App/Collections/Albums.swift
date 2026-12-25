@@ -704,18 +704,28 @@ struct NewAlbumSheet: View {
 /// Fotos aus der Mediathek auswählen (Neuestes unten wie in Fotos), blauer Haken übernimmt.
 struct PhotoPicker: View {
     let exclude: Set<String>
-    var preselected: Set<String> = []
+    let preselected: Set<String>
     let onDone: ([String]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
-    @State private var chosen: Set<String> = []
-    @State private var order: [String] = []
+    @State private var chosen: Set<String>
+    @State private var order: [String]
     @State private var grid = GridController()
+
+    init(exclude: Set<String>, preselected: Set<String> = [], onDone: @escaping ([String]) -> Void) {
+        self.exclude = exclude
+        self.preselected = preselected
+        self.onDone = onDone
+        let initial = preselected.subtracting(exclude)
+        _chosen = State(initialValue: initial)
+        _order = State(initialValue: Array(initial))
+    }
 
     var body: some View {
         let filtered = timeline.allLoaded.filter { !exclude.contains($0.id) }
         let items = filtered.map { GridItemRef.asset($0, bucket: "") }
+        let indexByID = Dictionary(filtered.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         NavigationStack {
             PhotoGrid(
                 items: items,
@@ -735,16 +745,24 @@ struct PhotoPicker: View {
                 },
                 onToggle: toggle,
                 onSelect: { newSet in
-                    let removed = chosen.subtracting(newSet)
-                    let added = newSet.subtracting(chosen)
+                    let cleanSet = newSet.subtracting(exclude)
+                    let removed = chosen.subtracting(cleanSet)
+                    let added = cleanSet.subtracting(chosen).sorted { (indexByID[$0] ?? .max) < (indexByID[$1] ?? .max) }
                     order.removeAll { removed.contains($0) }
                     for id in added where !order.contains(id) { order.append(id) }
-                    chosen = newSet
+                    chosen = cleanSet
                 },
                 menu: { _ in UIMenu(children: []) },
                 autoplay: false,
+                allowZoom: false,
                 showsScrollIndicator: true
             )
+            .overlay {
+                if filtered.isEmpty {
+                    if timeline.loading { ProgressView() }
+                    else { ContentUnavailableView(String(localized: "Noch keine Fotos"), systemImage: "photo.on.rectangle") }
+                }
+            }
             .background(Color.appBackground)
             .navigationTitle(chosen.isEmpty ? String(localized: "Objekte auswählen") : chosen.count == 1 ? String(localized: "1 Objekt ausgewählt") : String(localized: "\(chosen.count) Objekte ausgewählt"))
             .navigationBarTitleDisplayMode(.inline)
@@ -761,7 +779,6 @@ struct PhotoPicker: View {
                 }
             }
         }
-        .onAppear { chosen = preselected; order = Array(preselected) }
         .task { await timeline.loadAll() }
     }
 

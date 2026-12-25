@@ -901,7 +901,10 @@ struct CreateMemorySheet: View {
             .navigationTitle(String(localized: "Rückblick erstellen"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(String(localized: "Schließen"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Erstellen")) { Task { await create() } }.buttonStyle(.borderedProminent)
                         .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || working)
@@ -945,6 +948,7 @@ struct MemoryGrid: View {
     var makeKey: ((Asset) -> Void)? = nil
     /// gesetzt = „Bearbeiten“: Fotos hinzufügen, entfernen, umsortieren (GitHub #62)
     var save: (([Asset]) -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     var body: some View {
         NavigationStack {
@@ -967,6 +971,10 @@ struct MemoryGrid: View {
             .navigationTitle(String(localized: "\(assets.count) Fotos"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(String(localized: "Schließen"))
+                }
                 if save != nil {
                     ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Bearbeiten")) { editing = true } }
                 }

@@ -16,9 +16,11 @@ enum BackupActivityController {
     private static var activityID: String?
     private static var lastUpdate: Date = .distantPast
     private static var lastPhase: BackupActivityAttributes.ContentState.Phase?
+    private static var requestFailedForRun = false
 
     static func start(phase: BackupActivityAttributes.ContentState.Phase, total: Int) {
         guard enabled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        requestFailedForRun = false
         let state = BackupActivityAttributes.ContentState(
             phase: phase, finished: 0, total: total,
             uploaded: 0, duplicates: 0, failed: 0,
@@ -32,10 +34,14 @@ enum BackupActivityController {
             Task { await Self.performUpdate(id, content: content) }
             return
         }
-        Task { await Self.endAll(except: nil) }
         let attrs = BackupActivityAttributes(startedAt: Date())
         if let created = try? Activity.request(attributes: attrs, content: content, pushType: nil) {
             activityID = created.id
+            let keepID = created.id
+            Task { await Self.endAll(except: keepID) }
+        } else {
+            requestFailedForRun = true
+            Task { await Self.endAll(except: nil) }
         }
     }
 
@@ -52,7 +58,7 @@ enum BackupActivityController {
     ) {
         guard enabled else { return }
         guard let id = activityID else {
-            if phase == .uploading && total > 0 {
+            if !requestFailedForRun && phase == .uploading && total > 0 {
                 start(phase: phase, total: total)
             }
             return
@@ -82,6 +88,7 @@ enum BackupActivityController {
         failed: Int,
         message: String = ""
     ) {
+        requestFailedForRun = false
         guard let id = activityID else { return }
         activityID = nil
         lastPhase = nil
@@ -102,6 +109,7 @@ enum BackupActivityController {
     }
 
     static func endImmediately() {
+        requestFailedForRun = false
         activityID = nil
         lastPhase = nil
         Task { await Self.endAll(except: nil) }

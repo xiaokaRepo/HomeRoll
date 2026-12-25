@@ -56,6 +56,8 @@
 	<string>Damit Fotos vom Server auf dem iPhone gespeichert werden können.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Damit deine Fotos auf deinem eigenen Server gesichert werden.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

@@ -113,6 +113,8 @@ struct CollectionsView: View {
     /// Titelbild je Tag ohne Bildschirmfotos/Dokumente (wie Apple), sonst das erste Foto des Tages
     @State private var dayCovers: [Date: String] = [:]
     @State private var trips: [Trip] = []
+    @State private var lastDerivedVersion = -1
+    @State private var lastMemoriesTotal = -1
 
     private var order: [Sec] {
         let saved = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
@@ -155,13 +157,34 @@ struct CollectionsView: View {
             SmartAlbums.shared.use(app.userID)
         }
         // Spotlight / Deep-Link: Album oder Person direkt öffnen
-        .onChange(of: app.pendingRoute) { _, r in
+        .onChange(of: app.pendingRoute, initial: true) { _, r in
             guard let r else { return }
             app.pendingRoute = nil
             path = NavigationPath(); path.append(r)
         }
-        .onChange(of: timeline.totalCount) { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
-        .task(id: timeline.version) { await rebuildDerived() }
+        .onChange(of: timeline.totalCount) { _, count in
+            guard app.tab == .collections else { return }
+            lastMemoriesTotal = count
+            Task { await memories.rebuild(timeline: timeline, server: model.memories) }
+        }
+        .task(id: timeline.version) {
+            guard app.tab == .collections else { return }
+            await rebuildDerived()
+            lastDerivedVersion = timeline.version
+        }
+        .onChange(of: app.tab) { _, tab in
+            guard tab == .collections else { return }
+            if timeline.totalCount != lastMemoriesTotal {
+                lastMemoriesTotal = timeline.totalCount
+                Task { await memories.rebuild(timeline: timeline, server: model.memories) }
+            }
+            if timeline.version != lastDerivedVersion {
+                Task {
+                    await rebuildDerived()
+                    lastDerivedVersion = timeline.version
+                }
+            }
+        }
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
         .sheet(isPresented: $reorder) { SectionOrderEditor(raw: $orderRaw) }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }

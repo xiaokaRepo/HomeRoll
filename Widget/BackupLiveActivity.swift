@@ -32,6 +32,8 @@ struct BackupLiveActivity: Widget {
                             Text("\(s.finished)/\(s.total)")
                                 .font(.system(size: 15, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
                             Text("\(Int((s.progress * 100).rounded()))%")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                                 .foregroundStyle(accent)
@@ -61,8 +63,14 @@ struct BackupLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 7) {
-                        ProgressView(value: s.progress)
-                            .tint(accent)
+                        if s.phase == .scanning && s.total == 0 {
+                            ProgressView()
+                                .progressViewStyle(.linear)
+                                .tint(accent)
+                        } else {
+                            ProgressView(value: s.progress)
+                                .tint(accent)
+                        }
                         HStack(spacing: 10) {
                             statPill(label: String(localized: "上传"), value: s.uploaded, color: .white.opacity(0.85))
                             statPill(label: String(localized: "跳过"), value: s.duplicates, color: .white.opacity(0.6))
@@ -80,21 +88,27 @@ struct BackupLiveActivity: Widget {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(accent)
                     .padding(.leading, 2)
+                    .accessibilityLabel(Self.title(for: s))
             } compactTrailing: {
                 if s.phase == .done && s.failed == 0 {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.green)
                         .padding(.trailing, 2)
+                        .accessibilityLabel(String(localized: "备份已完成"))
                 } else if s.total > 0 {
                     Text("\(s.finished)/\(s.total)")
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
                         .padding(.trailing, 2)
                 } else {
                     Text(Self.shortStatus(for: s))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .padding(.trailing, 2)
                 }
             } minimal: {
@@ -104,10 +118,13 @@ struct BackupLiveActivity: Widget {
                     }
                     .gaugeStyle(.accessoryCircularCapacity)
                     .tint(accent)
+                    .accessibilityLabel(Self.title(for: s))
+                    .accessibilityValue("\(Int((s.progress * 100).rounded()))%")
                 } else {
                     Image(systemName: Self.icon(for: s))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(accent)
+                        .accessibilityLabel(Self.title(for: s))
                 }
             }
             .widgetURL(URL(string: "homeroll://backup"))
@@ -205,8 +222,14 @@ private struct BackupLockScreenView: View {
                 }
             }
 
-            ProgressView(value: state.progress)
-                .tint(accent)
+            if state.phase == .scanning && state.total == 0 {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(accent)
+            } else {
+                ProgressView(value: state.progress)
+                    .tint(accent)
+            }
 
             HStack(spacing: 12) {
                 Text(String(localized: "已上传 \(state.uploaded)"))
@@ -221,11 +244,12 @@ private struct BackupLockScreenView: View {
                 }
                 Spacer()
                 Text("HomeRoll")
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .font(.caption2.monospacedDigit())
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .accessibilityElement(children: .combine)
     }
 }

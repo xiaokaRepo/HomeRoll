@@ -130,6 +130,12 @@
             "state": "translated",
             "value": "上传"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружено"
+          }
         }
       }
     },
@@ -151,6 +157,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "跳过"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пропущено"
           }
         }
       }
@@ -174,6 +186,12 @@
             "state": "translated",
             "value": "失败"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибок"
+          }
         }
       }
     },
@@ -195,6 +213,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在检查新照片…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка новых фото…"
           }
         }
       }
@@ -218,6 +242,12 @@
             "state": "translated",
             "value": "正在备份照片"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервное копирование фото"
+          }
         }
       }
     },
@@ -239,6 +269,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份完成（部分失败）"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копирование завершено (с ошибками)"
           }
         }
       }
@@ -262,6 +298,12 @@
             "state": "translated",
             "value": "备份已完成"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервное копирование завершено"
+          }
         }
       }
     },
@@ -283,6 +325,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份失败"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка резервного копирования"
           }
         }
       }
@@ -306,6 +354,12 @@
             "state": "translated",
             "value": "扫描"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск"
+          }
         }
       }
     },
@@ -327,6 +381,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копия"
           }
         }
       }
@@ -350,6 +410,12 @@
             "state": "translated",
             "value": "完成"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готово"
+          }
         }
       }
     },
@@ -371,6 +437,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "已上传 %lld · 跳过 %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружено %lld · Пропущено %lld"
           }
         }
       }
@@ -394,6 +466,12 @@
             "state": "translated",
             "value": "已上传 %lld"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружено %lld"
+          }
         }
       }
     },
@@ -416,6 +494,12 @@
             "state": "translated",
             "value": "跳过 %lld"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пропущено %lld"
+          }
         }
       }
     },
@@ -437,6 +521,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "失败 %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибок %lld"
           }
         }
       }

@@ -44,6 +44,7 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
+        .sheet(isPresented: $app.showBackup) { BackupView() }
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
             if timeline.buckets.isEmpty { await timeline.showCached() }
@@ -138,12 +139,13 @@ struct RootView: View {
 
     private func open(_ url: URL) {
             guard url.scheme == "homeroll" else { return }
+            app.viewer = nil; app.showSearch = false; app.showSettings = false; app.memory = nil
+            app.tabsExpanded = false
             if url.host == "backup" {
-                app.viewer = nil; app.showSearch = false; app.showBackup = true
+                app.showBackup = true
                 return
             }
             guard let id = url.pathComponents.dropFirst().first else { return }
-            app.viewer = nil; app.showSearch = false
             if url.host == "album" || url.host == "person" {
                 let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""
                 app.tab = .collections
@@ -211,7 +213,10 @@ private struct SpringLoad: ViewModifier {
                     }
                 }
             }
-            .onDisappear { hoverTask?.cancel(); hoverTask = nil }
+            .onDisappear {
+                hoverTask?.cancel(); hoverTask = nil
+                SpringLoadWindow.shared.frames[tab] = nil
+            }
     }
 }
 
@@ -334,6 +339,7 @@ struct BottomBar: View {
             capsuleExpanded = app.tabsExpanded
             showTabContent = app.tabsExpanded
             showMinimizedIcon = !app.tabsExpanded
+            if app.tabsExpanded { scheduleIdleCollapse() }
         }
         .onChange(of: app.tab) { _, t in
             if highlightedTab != t { highlightedTab = t }

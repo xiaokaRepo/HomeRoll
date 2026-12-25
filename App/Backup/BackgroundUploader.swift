@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import UserNotifications
 
 /// Backup-Uploads über eine Hintergrund-Sitzung von iOS (wie iCloud-Fotos): Die Übertragung läuft im System weiter,
 /// auch wenn die App in den Hintergrund geht, gesperrt oder beendet wird. Ohne das brach ein 5,4-GB-Video bei jedem
@@ -174,8 +175,32 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 }
 
-/// Nimmt iOS’ Weckruf für die Hintergrund-Übertragung entgegen.
-final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
+/// Nimmt iOS’ Weckruf für die Hintergrund-Übertragung sowie Benachrichtigungs-Taps entgegen.
+final class HomeRollAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let raw = response.notification.request.content.userInfo["url"] as? String,
+           let url = URL(string: raw) {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .openFotosURL, object: url)
+            }
+        }
+        completionHandler()
+    }
+
     /// Hochformat überall, nur die Einzelansicht darf sich drehen (wie Fotos), siehe `Orientation`
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.allowed }

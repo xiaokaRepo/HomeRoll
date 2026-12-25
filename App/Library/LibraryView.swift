@@ -204,7 +204,6 @@ struct LibraryView: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { app.showBackup }, set: { app.showBackup = $0 })) { BackupView() }
     }
 }
 
@@ -516,7 +515,7 @@ struct AllGrid: View {
                       var startIndex = 0
                       for k in lo...hi {
                           if case .asset(let x, _) = items[k] {
-                              if x.id == a.id { startIndex = slice.count }
+                              if k == i { startIndex = slice.count }
                               slice.append(x)
                           }
                       }
@@ -615,9 +614,9 @@ struct AllGrid: View {
             .onChange(of: app.revealID) { reveal() }
             // In der Einzelansicht weitergewischt → Kachel dieses Fotos ins Bild holen, dorthin zurückzoomen
             .onChange(of: app.zoomID) { _, id in
-                guard app.viewer != nil, let i = cellIndex[id] else { return }
+                guard app.viewer != nil, app.zoomOwner == "library", let i = cellIndex[id] else { return }
                 zoomRect = grid.frame(of: i, reveal: true)
-                if app.zoomOwner == "library" { app.zoomRect = zoomRect }   // nur wenn die Mediathek das Foto geöffnet hat
+                app.zoomRect = zoomRect
             }
             .onReceive(NotificationCenter.default.publisher(for: .scrollToNewest)) { _ in grid.scrollToEnd() }
             .task(id: query.key(app, timeline)) {

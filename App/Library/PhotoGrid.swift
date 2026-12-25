@@ -414,6 +414,8 @@ struct PhotoGrid: UIViewRepresentable {
     let menu: (Asset) -> UIMenu
     /// Videos und Live Photos in der 1-Spalten-Stufe automatisch (stumm) abspielen
     var autoplay = true
+    /// Zoomen (Pinch) und Herausziehen (Drag-Out) erlauben (in Auswahl-Sheets deaktiviert)
+    var allowZoom = true
     /// Neueste oben (Sammlungen): beim Öffnen oben statt beim Neuesten unten beginnen
     var startAtTop = false
     /// Normale iOS-Scrollleiste: lässt sich greifen und ziehen → schnell durch große Mediatheken (Idee: Fork vands2013)
@@ -476,10 +478,12 @@ struct PhotoGrid: UIViewRepresentable {
             cell.show(c.parent.items[i], load: c.columns < GridZoom.steps.last!)
         }
         v.dataSource = c; v.delegate = c; v.prefetchDataSource = c
-        v.dragDelegate = c; v.dragInteractionEnabled = true
+        v.dragDelegate = c; v.dragInteractionEnabled = allowZoom
         let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
         pinch.delegate = c          // neben dem Scrollen erkennen (sonst nimmt das Wischen beide Finger)
+        pinch.isEnabled = allowZoom
         v.addGestureRecognizer(pinch)
+        c.pinch = pinch
         // Wisch-Auswahl wie bei Apple: in der Auswahl waagerecht über Kacheln ziehen
         let swipe = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.swipeSelect(_:)))
         swipe.delegate = c; swipe.maximumNumberOfTouches = 1
@@ -495,6 +499,8 @@ struct PhotoGrid: UIViewRepresentable {
         let old: PhotoGrid = c.parent
         c.parent = self
         controller.view = v
+        v.dragInteractionEnabled = allowZoom
+        c.pinch?.isEnabled = allowZoom
         if old.autoplay != autoplay { c.updateAutoplay() }
         if let footer, let h = c.footerHost { h.rootView = footer }
         let safeBottom = v.window?.safeAreaInsets.bottom ?? 34
@@ -810,7 +816,7 @@ struct PhotoGrid: UIViewRepresentable {
         @objc private func autoScrollTick() {
             guard let v = view else { return }
             let y = swipePoint.y - v.contentOffset.y, edge: CGFloat = 90
-            let top = v.contentInset.top + 120, bottom = v.bounds.height - v.contentInset.bottom
+            let top = v.contentInset.top, bottom = v.bounds.height - v.contentInset.bottom
             var dy: CGFloat = 0
             if y < top + edge { dy = -(top + edge - y) / edge * 14 }
             else if y > bottom - edge { dy = (y - (bottom - edge)) / edge * 14 }
@@ -866,6 +872,7 @@ struct PhotoGrid: UIViewRepresentable {
         /// Standbild des Rasters, das den Fingern folgt (das Raster selbst nie transformieren: SwiftUI setzt
         /// dessen Rahmen neu, dann stimmen Breite und Spalten nicht mehr).
         private var pinchSnap: UIView?
+        weak var pinch: UIPinchGestureRecognizer?
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
             guard let v = view, let host = v.superview else { return }

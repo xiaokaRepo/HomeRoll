@@ -5,7 +5,7 @@ import MapKit
 struct ViewerView: View {
     @State var assets: [Asset]
     @State private var indexMap: [String: Int]
-    /// Window center for the sliding ±2 page pager (mounts ≤5 SwiftUI pages instead of 1,001).
+    /// Window center for the sliding ±1 page pager (mounts ≤3 SwiftUI pages instead of 1,001).
     @State private var windowCenter: Int
     @State private var prefetchTask: Task<Void, Never>?
     let start: Int
@@ -116,6 +116,7 @@ struct ViewerView: View {
                     .frame(width: r.width, height: r.height)
                     .clipped()
                     .position(x: r.midX, y: r.midY)
+                    .opacity(shown)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
@@ -142,6 +143,7 @@ struct ViewerView: View {
         .statusBarHidden(!chrome)
         .onChange(of: selection, initial: true) { _, id in
             app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
+            if let i = indexMap[id], i != windowCenter { windowCenter = i }
             if stripScrubbing { video.stop(); return }
             settled(id)
         }
@@ -214,14 +216,25 @@ struct ViewerView: View {
     /// Hinflug: von der Kachel auf die eingepasste Größe, Schwarz blendet mit ein; danach übernimmt die Seite.
     private func flyIn() {
         guard let a = current, screen.width > 0, screen.height > 0 else {
-            flyRect = nil; blackLevel = 1; neighborsReady = true; return
+            flyRect = nil; flyImage = nil; blackLevel = 1; neighborsReady = true
+            startMediaIfReady(selection)
+            prefetchNeighbors(around: selection)
+            return
         }
         withAnimation(.spring(duration: 0.30, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero); blackLevel = 1 } completion: {
+            guard flyRect != nil, app.viewer != nil else { return }
             flyRect = nil
             flyImage = nil
             neighborsReady = true
+            startMediaIfReady(selection)
             prefetchNeighbors(around: selection)
         }
+    }
+
+    private func startMediaIfReady(_ id: String) {
+        guard neighborsReady, id == selection else { return }
+        if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() }
+        else { video.stop() }
     }
 
     /// Bildschirm-Rahmen des eingepassten Fotos (wie ZoomScroll es zeigt), verkleinert/verschoben wie beim Wischen.
@@ -239,7 +252,7 @@ struct ViewerView: View {
     private func settled(_ id: String) {
         guard !id.isEmpty else { return }
         if let i = indexMap[id], i != windowCenter { windowCenter = i }
-        if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
+        if neighborsReady { startMediaIfReady(id) } else { video.stop() }
         Task(priority: .utility) {
             if !neighborsReady { try? await Task.sleep(for: .milliseconds(320)) }
             await MainActor.run { RecentStore.add(id, to: .recentlyViewed) }

@@ -11,7 +11,6 @@ struct SettingsView: View {
     @State private var checkUpdates = UpdateCheck.enabled
     @State private var perfLogEnabled = PerfLog.enabled
     @State private var sync = OfflineSync.shared
-    @State private var showBackup = false
     @State private var showShared = false
     @State private var showDuplicates = false
     @State private var showLargeVideos = false
@@ -87,7 +86,10 @@ struct SettingsView: View {
                         icon: "icloud.and.arrow.up",
                         title: String(localized: "Backup & Offline"),
                         value: backupSummary
-                    ) { showBackup = true }
+                    ) {
+                        if !embedded { dismiss() }
+                        app.showBackup = true
+                    }
 
                     SettingsNavRow(
                         icon: "person.2",
@@ -333,7 +335,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showBackup) { BackupView() }
             .sheet(isPresented: $showShared) { SharedLibraryView() }
             .sheet(isPresented: $showDuplicates) { NavigationStack { DuplicatesScreen() } }
             .sheet(isPresented: $showLargeVideos) { NavigationStack { LargeVideosScreen() } }
@@ -413,7 +414,7 @@ struct SettingsView: View {
                         if let v = stats.serverVersion, !v.isEmpty {
                             Text(verbatim: v)
                                 .font(.caption2.weight(.medium))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(Color.primary.opacity(0.06)))
@@ -457,6 +458,7 @@ struct SettingsView: View {
         await r1; await r2
         cacheBytes = await r3
         stats.rebuildHeatmap(from: timeline.allLoaded)
+        lastHeatmapVersion = timeline.version
         if showToast { app.toast(String(localized: "已刷新图库")) }
     }
 
@@ -539,6 +541,7 @@ private struct SettingsNavRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 SettingsRowLabel(icon: icon, title: title)
+                    .layoutPriority(1)
                 Spacer(minLength: 8)
                 if let value, !value.isEmpty {
                     Text(value)

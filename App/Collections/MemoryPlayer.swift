@@ -83,12 +83,14 @@ enum StoryTimeline {
 @MainActor @Observable
 final class StoryClock {
     private(set) var playing = false
+    /// Incremented on `seek(_:)` so paused views (`stage`, `progress`) redraw immediately.
+    private(set) var revision = 0
     @ObservationIgnored private var base: Double = 0
     @ObservationIgnored private var started = Date()
     func time(_ now: Date = Date()) -> Double { playing ? base + now.timeIntervalSince(started) : base }
     func play() { guard !playing else { return }; started = Date(); playing = true }
     func pause() { guard playing else { return }; base = time(); playing = false }
-    func seek(_ t: Double) { base = max(0, t); started = Date() }
+    func seek(_ t: Double) { base = max(0, t); started = Date(); revision &+= 1 }
 }
 
 /// Videos der Szenen (stumm wie bei Apple; die Musik läuft weiter).
@@ -117,6 +119,7 @@ final class StoryVideos {
 struct MemoryPlayer: View {
     @State var memory: Memory
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @State private var clock = StoryClock()
     @State private var mood: MemoryMood
@@ -202,7 +205,15 @@ struct MemoryPlayer: View {
             preload(from: 0)
             next = MemoryCenter.shared.items.drop(while: { $0.id != memory.id }).dropFirst().first
         }
-        .onDisappear { music.stop(); videos.stop() }
+        .onDisappear { countdown = nil; music.stop(); videos.stop() }
+        .onChange(of: scenePhase) { _, p in
+            guard p != .active else { return }
+            countdown = nil
+            if clock.playing {
+                pause()
+                if !ended { chrome = true }
+            }
+        }
         .onChange(of: mood) { _, m in
             save { $0.mood[memory.id] = m.rawValue }
             // neues Tempo → Szenen neu auf den Takt legen, an derselben Stelle (Anteil) weiter
@@ -261,6 +272,7 @@ struct MemoryPlayer: View {
     // MARK: Bild
 
     @ViewBuilder private func stage(t: Double, size: CGSize) -> some View {
+        let _ = clock.revision
         let i = scenes.lastIndex { $0.start <= t } ?? 0
         ZStack {
             if scenes.indices.contains(i) {
@@ -421,7 +433,7 @@ struct MemoryPlayer: View {
     private func controls(size: CGSize) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                circle("xmark") { close() }
+                circle("xmark", label: String(localized: "Schließen")) { close() }
                 Spacer()
                 VStack(spacing: 2) {
                     Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
@@ -447,6 +459,7 @@ struct MemoryPlayer: View {
                     MemoryMenuItems(memory: memory) { close() }
                 } label: { Image(systemName: "ellipsis").frame(width: 46, height: 46) }
                     .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
+                    .accessibilityLabel(String(localized: "Mehr"))
             }
             .padding(.horizontal, 16).padding(.top, 58)
             progress.padding(.horizontal, 20).padding(.top, 14)
@@ -464,14 +477,15 @@ struct MemoryPlayer: View {
             .offset(x: mixDrag / 3)
             .padding(.bottom, 26)
             HStack(spacing: 22) {
-                circle(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", size: 54) { muted.toggle() }
-                circle("music.note.list", size: 54) { mixSheet = true }
+                circle(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", size: 54, label: muted ? String(localized: "Ton einschalten") : String(localized: "Stummschalten")) { muted.toggle() }
+                circle("music.note.list", size: 54, label: String(localized: "Rückblick-Mix")) { mixSheet = true }
                 Button { resume() } label: {
                     Image(systemName: "play.fill").font(.system(size: 28)).frame(width: 76, height: 76).contentShape(.rect)
                 }
                 .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
-                circle("square.grid.3x3", size: 54) { grid = true }
-                circle("arrow.counterclockwise", size: 54) { restart() }
+                .accessibilityLabel(String(localized: "Wiedergeben"))
+                circle("square.grid.3x3", size: 54, label: String(localized: "Alle Fotos anzeigen")) { grid = true }
+                circle("arrow.counterclockwise", size: 54, label: String(localized: "Nochmal")) { restart() }
             }
             .padding(.bottom, 50)
         }
@@ -491,6 +505,7 @@ struct MemoryPlayer: View {
 
     /// Fortschritt in Szenen-Abschnitten (Tippen springt zur Szene).
     private var progress: some View {
+        let _ = clock.revision
         let t = clock.time()
         return GeometryReader { g in
             HStack(spacing: 2) {
@@ -508,9 +523,10 @@ struct MemoryPlayer: View {
         .frame(height: 3)
     }
 
-    private func circle(_ icon: String, size: CGFloat = 46, _ action: @escaping () -> Void) -> some View {
+    private func circle(_ icon: String, size: CGFloat = 46, label: String? = nil, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).frame(width: size, height: size) }
             .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
+            .accessibilityLabel(label ?? icon)
     }
 
     // MARK: Ende (Apple: PlaybackEnd + Up Next)
@@ -520,7 +536,7 @@ struct MemoryPlayer: View {
             Color.black.opacity(0.55).ignoresSafeArea()
             VStack(spacing: 18) {
                 HStack {
-                    circle("xmark") { close() }
+                    circle("xmark", label: String(localized: "Schließen")) { close() }
                     Spacer()
                 }
                 .padding(.horizontal, 16).padding(.top, 58)
@@ -528,9 +544,9 @@ struct MemoryPlayer: View {
                 Text(title).font(.system(size: 34, weight: .bold)).multilineTextAlignment(.center)
                 Text(memory.subtitle).font(.system(size: 15, weight: .semibold)).opacity(0.8)
                 HStack(spacing: 28) {
-                    VStack(spacing: 6) { circle("arrow.counterclockwise", size: 60) { restart() }; Text(String(localized: "Nochmal")).font(.footnote) }
+                    VStack(spacing: 6) { circle("arrow.counterclockwise", size: 60, label: String(localized: "Nochmal")) { restart() }; Text(String(localized: "Nochmal")).font(.footnote) }
                     VStack(spacing: 6) {
-                        circle("square.and.arrow.up", size: 60) {
+                        circle("square.and.arrow.up", size: 60, label: String(localized: "Teilen")) {
                             countdown = nil
                             let s = curated, t = title, st = style, m = mood
                             Task { await MemoryExport.share(memory, slides: s, title: t, style: st, mood: m, app: app) }

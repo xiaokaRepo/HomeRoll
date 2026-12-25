@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import UserNotifications
 
 /// 备份完成 / 失败本地通知（仅在有实际上传或失败时发送，避免静默空跑打扰用户）。
@@ -18,7 +19,7 @@ enum BackupNotifications {
     }
 
     static func notifyFinished(uploaded: Int, duplicates: Int, failed: Int) {
-        guard enabled, (uploaded > 0 || failed > 0) else { return }
+        guard enabled, UIApplication.shared.applicationState != .active, (uploaded > 0 || failed > 0) else { return }
         let content = UNMutableNotificationContent()
         if failed > 0 && uploaded == 0 {
             content.title = String(localized: "备份未全部完成")
@@ -45,7 +46,7 @@ enum BackupNotifications {
     }
 
     static func notifyFailed(_ message: String) {
-        guard enabled else { return }
+        guard enabled, UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "备份失败")
         content.body = message

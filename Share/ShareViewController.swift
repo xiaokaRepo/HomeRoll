@@ -25,6 +25,7 @@ final class ShareViewController: UIViewController {
 @MainActor @Observable
 final class ShareModel {
     var providers: [NSItemProvider] = []
+    var failedProviders: [NSItemProvider] = []
     var done = 0
     var duplicates = 0
     var failed = 0
@@ -33,24 +34,55 @@ final class ShareModel {
     var error: String?
     let access = AppGroup.loadAccess()
 
-    func upload() async {
-        guard let access, let base = URL(string: access.server) else { error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden."); return }
+    static var missingAuthMessage: String {
+        if AppGroup.container == nil {
+            return String(localized: "未检测到可用的 App Group 共享容器，请在开发者证书重签时为主 App 和 Share 扩展同时开启相同的 App Group。")
+        }
+        return String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden.")
+    }
+
+    func upload(retryFailedOnly: Bool = false) async {
+        guard let access, let base = URL(string: access.server) else {
+            error = Self.missingAuthMessage
+            return
+        }
+        let batch = retryFailedOnly ? failedProviders : providers
+        guard !batch.isEmpty else { return }
+        if !retryFailedOnly {
+            done = 0; duplicates = 0; failed = 0
+        } else {
+            failed = 0
+        }
+        error = nil
         running = true
+        finished = false
+        var nextFailed: [NSItemProvider] = []
+        var firstError: String?
         let up = Uploader(base: base, token: access.token)
-        for p in providers {
-            guard let (file, name) = await Self.file(from: p) else { failed += 1; continue }
+        defer { up.finish() }
+        for p in batch {
+            guard let (file, name, capturedAt) = await Self.file(from: p) else {
+                failed += 1; nextFailed.append(p)
+                if firstError == nil { firstError = String(localized: "无法读取所选文件") }
+                continue
+            }
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            switch await up.upload(file, name: name) {
+            switch await up.upload(file, name: name, created: capturedAt) {
             case .created: done += 1
             case .duplicate: duplicates += 1
-            case .failed: failed += 1
+            case .failed(let reason):
+                failed += 1; nextFailed.append(p)
+                if firstError == nil { firstError = reason }
             }
         }
-        running = false; finished = true
+        failedProviders = nextFailed
+        error = firstError
+        running = false
+        finished = true
     }
 
     /// Datei aus der fremden App holen (Video vor Bild, damit Live-/Bewegtbilder als Video ankommen).
-    private static func file(from p: NSItemProvider) async -> (URL, String)? {
+    private static func file(from p: NSItemProvider) async -> (URL, String, Date?)? {
         let type = p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ? UTType.movie : UTType.image
         let preferred = p.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: type) == true } ?? type.identifier
         return await withCheckedContinuation { cont in
@@ -63,36 +95,52 @@ final class ShareModel {
                         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                         let f = dir.appendingPathComponent("geteilt.\(ext)")
-                        cont.resume(returning: (try? d.write(to: f)) != nil ? (f, f.lastPathComponent) : nil)
+                        cont.resume(returning: (try? d.write(to: f)) != nil ? (f, f.lastPathComponent, nil) : nil)
                     }
                     return
                 }
+                // 复制前先读取源文件创建时间，避免拷贝后丢失原始拍摄时间
+                let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
                 // die Datei gehört dem System nur während dieses Rückrufs → kopieren
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 let f = dir.appendingPathComponent(url.lastPathComponent)
-                cont.resume(returning: (try? FileManager.default.copyItem(at: url, to: f)) != nil ? (f, url.lastPathComponent) : nil)
+                cont.resume(returning: (try? FileManager.default.copyItem(at: url, to: f)) != nil ? (f, url.lastPathComponent, created) : nil)
             }
         }
     }
 }
 
 /// Hochladen wie das Backup der App (POST /assets mit Prüfsumme – doppelte erkennt der Server).
-struct Uploader {
-    enum Result { case created, duplicate, failed }
-    let base: URL, token: String
+final class Uploader {
+    enum Result { case created, duplicate, failed(String?) }
+    let base: URL
+    let token: String
+    private let session: URLSession
 
-    func upload(_ file: URL, name: String) async -> Result {
-        guard let sum = try? sha1(file) else { return .failed }
-        let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
+    init(base: URL, token: String) {
+        self.base = base
+        self.token = token
+        self.session = URLSession(configuration: .default, delegate: TrustHomeCA(), delegateQueue: nil)
+    }
+
+    func finish() {
+        session.finishTasksAndInvalidate()
+    }
+
+    func upload(_ file: URL, name: String, created: Date?) async -> Result {
+        guard let sum = try? sha1(file) else { return .failed(String(localized: "无法读取所选文件")) }
+        let createdDate = created ?? ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
         let iso = ISO8601DateFormatter()
-        let fields = ["deviceAssetId": "teilen-\(sum)", "deviceId": "fotos-teilen", "fileCreatedAt": iso.string(from: created),
+        let fields = ["deviceAssetId": "teilen-\(sum)", "deviceId": "fotos-teilen", "fileCreatedAt": iso.string(from: createdDate),
                       "fileModifiedAt": iso.string(from: Date()), "filename": name]
         let boundary = "fotos-\(UUID().uuidString)"
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }
         FileManager.default.createFile(atPath: body.path, contents: nil)
-        guard let out = try? FileHandle(forWritingTo: body), let src = try? FileHandle(forReadingFrom: file) else { return .failed }
+        guard let out = try? FileHandle(forWritingTo: body), let src = try? FileHandle(forReadingFrom: file) else {
+            return .failed(String(localized: "无法读取所选文件"))
+        }
         var head = ""
         for (k, v) in fields.sorted(by: { $0.key < $1.key }) { head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n" }
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -105,10 +153,22 @@ struct Uploader {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue(sum, forHTTPHeaderField: "x-immich-checksum")
-        let session = URLSession(configuration: .default, delegate: TrustHomeCA(), delegateQueue: nil)
-        guard let (d, resp) = try? await session.upload(for: req, fromFile: body), let h = resp as? HTTPURLResponse else { return .failed }
-        if h.statusCode == 200, String(data: d, encoding: .utf8)?.contains("duplicate") == true { return .duplicate }
-        return (200..<300).contains(h.statusCode) ? .created : .failed
+        do {
+            let (d, resp) = try await session.upload(for: req, fromFile: body)
+            guard let h = resp as? HTTPURLResponse else { return .failed(String(localized: "服务器响应异常")) }
+            if h.statusCode == 200, String(data: d, encoding: .utf8)?.contains("duplicate") == true { return .duplicate }
+            if (200..<300).contains(h.statusCode) { return .created }
+            if h.statusCode == 401 || h.statusCode == 403 { return .failed(String(localized: "登录已过期，请重新打开主 App 登录")) }
+            return .failed(String(localized: "上传失败（HTTP \(h.statusCode)）"))
+        } catch let err as URLError {
+            switch err.code {
+            case .notConnectedToInternet, .networkConnectionLost: return .failed(String(localized: "网络未连接"))
+            case .timedOut: return .failed(String(localized: "上传超时"))
+            default: return .failed(err.localizedDescription)
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
     }
 
     private func sha1(_ url: URL) throws -> String {
@@ -141,11 +201,25 @@ final class TrustHomeCA: NSObject, URLSessionDelegate {
 struct ShareView: View {
     let model: ShareModel
     let close: () -> Void
+    private var statusIcon: String {
+        if model.finished {
+            if model.failed > 0 { return model.done > 0 || model.duplicates > 0 ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill" }
+            return "checkmark.circle.fill"
+        }
+        return model.providers.isEmpty ? "photo.on.rectangle" : "photo.badge.arrow.down"
+    }
+    private var statusColor: Color {
+        if model.finished {
+            if model.failed > 0 { return model.done > 0 || model.duplicates > 0 ? .orange : .red }
+            return .green
+        }
+        return model.providers.isEmpty ? .secondary : .blue
+    }
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
-                Image(systemName: model.finished ? "checkmark.circle.fill" : "photo.badge.arrow.down")
-                    .font(.system(size: 54)).foregroundStyle(model.finished ? .green : .blue).padding(.top, 30)
+                Image(systemName: statusIcon)
+                    .font(.system(size: 54)).foregroundStyle(statusColor).padding(.top, 30)
                 Text(title).font(.title3.bold()).multilineTextAlignment(.center)
                 if model.running {
                     ProgressView(value: Double(model.done + model.duplicates + model.failed), total: Double(max(1, model.providers.count)))
@@ -154,7 +228,16 @@ struct ShareView: View {
                 if let e = model.error { Text(e).foregroundStyle(.orange).multilineTextAlignment(.center) }
                 Spacer()
                 if model.finished {
-                    Button(String(localized: "Fertig"), action: close).buttonStyle(.borderedProminent).controlSize(.large)
+                    VStack(spacing: 10) {
+                        if model.failed > 0 {
+                            Button { Task { await model.upload(retryFailedOnly: true) } } label: {
+                                Label(String(localized: "重试失败项"), systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered).controlSize(.large)
+                        }
+                        Button(String(localized: "Fertig"), action: close)
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                    }
                 } else {
                     Button { Task { await model.upload() } } label: {
                         Label(String(localized: "Auf deinem Server sichern"), systemImage: "arrow.up.circle.fill").frame(maxWidth: .infinity)
@@ -169,11 +252,7 @@ struct ShareView: View {
         }
         .onAppear {
             if model.access == nil {
-                if AppGroup.container == nil {
-                    model.error = String(localized: "未检测到可用的 App Group 共享容器，请在开发者证书重签时为主 App 和 Share 扩展同时开启相同的 App Group。")
-                } else {
-                    model.error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden.")
-                }
+                model.error = ShareModel.missingAuthMessage
             }
         }
     }
@@ -185,6 +264,7 @@ struct ShareView: View {
             if model.failed > 0 { parts.append(String(localized: "\(model.failed) fehlgeschlagen")) }
             return parts.joined(separator: " · ")
         }
+        if n == 0 { return String(localized: "没有可上传的图片或视频") }
         return n == 1 ? String(localized: "1 Objekt auf deinen Server sichern") : String(localized: "\(n) Objekte auf deinen Server sichern")
     }
 }

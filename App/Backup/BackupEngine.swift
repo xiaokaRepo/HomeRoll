@@ -207,6 +207,7 @@ final class BackupEngine {
         UserDefaults.standard.set(pausedUntil, forKey: "backup.pausedUntil")
         cancel()
         BackgroundUploader.shared.cancelAll()
+        BackupActivityController.endImmediately()
     }
 
     #if DEBUG

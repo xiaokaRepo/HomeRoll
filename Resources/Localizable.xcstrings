@@ -18605,6 +18605,18 @@
             "state": "translated",
             "value": "账户与服务器"
           }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto & Server"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аккаунт и сервер"
+          }
         }
       }
     },
@@ -18620,6 +18632,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示与浏览"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anzeige & Durchsuchen"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вид и просмотр"
           }
         }
       }
@@ -18643,6 +18667,12 @@
             "state": "translated",
             "value": "Standard-Suchmodus"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим поиска по умолчанию"
+          }
         }
       }
     },
@@ -18664,6 +18694,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Text (OCR)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст OCR"
           }
         }
       }
@@ -18687,6 +18723,12 @@
             "state": "translated",
             "value": "KI-Bildsuche"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Умный поиск по сценам"
+          }
         }
       }
     },
@@ -18702,6 +18744,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认使用“全部”同时搜索照片文字（OCR）与智能画面；也可随时在搜索页顶部一键切换。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standardmäßig durchsucht „Alle“ gleichzeitig Fototext (OCR) und Bildinhalte; jederzeit oben in der Suche umschaltbar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По умолчанию «Все» ищет и текст на фото (OCR), и сцены; переключить можно вверху поиска."
           }
         }
       }
@@ -18719,6 +18773,18 @@
             "state": "translated",
             "value": "诊断与更新"
           }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnose & Updates"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диагностика и обновления"
+          }
         }
       }
     },
@@ -18735,6 +18801,18 @@
             "state": "translated",
             "value": "性能日志默认关闭以避免后台监听线程耗电；需要排查卡顿时再临时开启。"
           }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Leistungsprotokoll ist standardmäßig aus, um Akku zu sparen; bei Rucklern vorübergehend einschalten."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Журнал производительности выключен для экономии батареи; включайте его для поиска лагов."
+          }
         }
       }
     },
@@ -18750,6 +18828,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "关于"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Über"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "О приложении"
           }
         }
       }
@@ -18773,6 +18863,12 @@
             "state": "translated",
             "value": "Version"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Версия"
+          }
         }
       }
     },
@@ -18794,6 +18890,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Server"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер"
           }
         }
       }
@@ -18817,6 +18919,12 @@
             "state": "translated",
             "value": "Profil"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профиль"
+          }
         }
       }
     },
@@ -18833,6 +18941,18 @@
             "state": "translated",
             "value": "图库管理"
           }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mediathek verwalten"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управление медиатекой"
+          }
         }
       }
     },
@@ -18848,6 +18968,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "存储与离线"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speicher & Offline"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хранилище и офлайн"
           }
         }
       }
@@ -18867,6 +18999,12 @@
           }
         },
         "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suchverlauf löschen"
+          }
+        },
+        "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Suchverlauf löschen"
@@ -18893,6 +19031,12 @@
             "state": "translated",
             "value": "Suchverlauf gelöscht"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suchverlauf gelöscht"
+          }
         }
       }
     },
@@ -18915,6 +19059,12 @@
             "state": "translated",
             "value": "Mediathek aktualisiert"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Медиатека обновлена"
+          }
         }
       }
     },
@@ -18931,6 +19081,18 @@
             "state": "translated",
             "value": "重新同步索引"
           }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Index neu synchronisieren"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пересинхронизировать индекс"
+          }
         }
       }
     },
@@ -18946,6 +19108,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "已重新同步索引"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Index neu synchronisiert"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Индекс пересинхронизирован"
           }
         }
       }
@@ -18969,6 +19143,12 @@
             "state": "translated",
             "value": "Cloud-Backup-Status"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статус облачного копирования"
+          }
         }
       }
     },
@@ -18984,6 +19164,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 张待同步"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ausstehend"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидают синхр.: %lld"
           }
         }
       }
@@ -19007,6 +19199,12 @@
             "state": "translated",
             "value": "开始备份日期"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startdatum Backup"
+          }
         }
       }
     },
@@ -19028,6 +19226,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "填入服务器最新照片日期"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datum des neuesten Serverfotos übernehmen"
           }
         }
       }
@@ -19051,6 +19255,12 @@
             "state": "translated",
             "value": "已填入服务器最新照片日期"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datum des neuesten Serverfotos übernommen"
+          }
         }
       }
     },
@@ -19072,6 +19282,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "拍摄热力图"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Карта активности съёмки"
           }
         }
       }
@@ -19095,6 +19311,12 @@
             "state": "translated",
             "value": "存储占用"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Занятое хранилище"
+          }
         }
       }
     },
@@ -19116,6 +19338,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "后台任务"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фоновые задачи"
           }
         }
       }
@@ -19139,6 +19367,12 @@
             "state": "translated",
             "value": "全部空闲"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Всё свободно"
+          }
         }
       }
     },
@@ -19160,6 +19394,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "缩略图"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Миниатюры"
           }
         }
       }
@@ -19183,6 +19423,12 @@
             "state": "translated",
             "value": "元数据"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Метаданные"
+          }
         }
       }
     },
@@ -19204,6 +19450,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "人脸检测"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Распознавание лиц"
           }
         }
       }
@@ -19227,6 +19479,12 @@
             "state": "translated",
             "value": "视频转码"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перекодирование видео"
+          }
         }
       }
     },
@@ -19248,6 +19506,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "人脸聚类"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кластеризация лиц"
           }
         }
       }
@@ -19271,6 +19535,12 @@
             "state": "translated",
             "value": "重复检测"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск дубликатов"
+          }
         }
       }
     },
@@ -19292,6 +19562,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "路径迁移"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перенос путей"
           }
         }
       }
@@ -19315,6 +19591,12 @@
             "state": "translated",
             "value": "数据迁移"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Миграция данных"
+          }
         }
       }
     },
@@ -19336,6 +19618,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索索引"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Индекс поиска"
           }
         }
       }
@@ -19359,6 +19647,12 @@
             "state": "translated",
             "value": "图库扫描"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сканирование медиатеки"
+          }
         }
       }
     },
@@ -19380,6 +19674,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "通知推送"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уведомления"
           }
         }
       }
@@ -19403,6 +19703,12 @@
             "state": "translated",
             "value": "库备份"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копия БД"
+          }
         }
       }
     },
@@ -19424,6 +19730,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作流"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сценарии"
           }
         }
       }
@@ -19447,6 +19759,12 @@
             "state": "translated",
             "value": "完整性"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Целостность"
+          }
         }
       }
     },
@@ -19468,6 +19786,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "图像编辑"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Редактор фото"
           }
         }
       }
@@ -19491,6 +19815,12 @@
             "state": "translated",
             "value": "已暂停"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пауза"
+          }
         }
       }
     },
@@ -19512,6 +19842,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "空闲"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свободно"
           }
         }
       }
@@ -19535,6 +19871,12 @@
             "state": "translated",
             "value": "少"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Меньше"
+          }
         }
       }
     },
@@ -19556,6 +19898,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "多"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Больше"
           }
         }
       }
@@ -19579,6 +19927,12 @@
             "state": "translated",
             "value": "%@ · %lld 张"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %lld фото"
+          }
         }
       }
     },
@@ -19600,6 +19954,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "近 %lld 周 · %lld 天 · %@ 张"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld нед. · %lld дн. · %@ фото"
           }
         }
       }
@@ -19623,6 +19983,12 @@
             "state": "translated",
             "value": "%lld 项处理中"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В работе: %lld"
+          }
         }
       }
     },
@@ -19644,6 +20010,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 项失败"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибок: %lld"
           }
         }
       }
@@ -19667,6 +20039,12 @@
             "state": "translated",
             "value": "已用 %@%% · 剩余 %@"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Занято %@%% · свободно %@"
+          }
         }
       }
     },
@@ -19688,6 +20066,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "全服 %@ 项"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Всего на сервере: %@"
           }
         }
       }
@@ -19711,6 +20095,12 @@
             "state": "translated",
             "value": "%lld 失败"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld с ошибкой"
+          }
         }
       }
     },
@@ -19732,6 +20122,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "拍摄热力图，近 %lld 周活跃 %lld 天，共 %lld 张"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Карта съёмки: за %lld нед. %lld активных дн., всего %lld фото"
           }
         }
       }
@@ -19755,6 +20151,12 @@
             "state": "translated",
             "value": "轻点日期格可查看当天拍摄张数"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите на день, чтобы увидеть количество фото"
+          }
         }
       }
     },
@@ -19776,6 +20178,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "灵动岛与锁屏进度"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dynamic Island и экран блокировки"
           }
         }
       }
@@ -19799,6 +20207,12 @@
             "state": "translated",
             "value": "备份完成提醒"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уведомление о завершении копирования"
+          }
         }
       }
     },
@@ -19820,6 +20234,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "请在系统设置中允许通知"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешите уведомления в настройках iOS"
           }
         }
       }
@@ -19843,6 +20263,12 @@
             "state": "translated",
             "value": "备份未全部完成"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копирование выполнено не полностью"
+          }
         }
       }
     },
@@ -19864,6 +20290,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个项目上传失败，点击查看详情。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить %lld объектов. Нажмите для подробностей."
           }
         }
       }
@@ -19887,6 +20319,12 @@
             "state": "translated",
             "value": "备份完成（部分失败）"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копирование завершено (с ошибками)"
+          }
         }
       }
     },
@@ -19908,6 +20346,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "已上传 %lld 个，失败 %lld 个。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружено %lld, ошибок: %lld."
           }
         }
       }
@@ -19931,6 +20375,12 @@
             "state": "translated",
             "value": "备份已完成"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервное копирование завершено"
+          }
         }
       }
     },
@@ -19952,6 +20402,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "已上传 %lld 个新项目，跳过 %lld 个已存在。"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружено %lld новых, пропущено %lld существующих."
           }
         }
       }
@@ -19975,6 +20431,12 @@
             "state": "translated",
             "value": "已上传 %lld 个新项目到服务器。"
           }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На сервер загружено %lld новых объектов."
+          }
         }
       }
     },
@@ -19996,6 +20458,240 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份失败"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка резервного копирования"
+          }
+        }
+      }
+    },
+    "照片": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фото"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片"
+          }
+        }
+      }
+    },
+    "视频": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Videos"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Videos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "视频"
+          }
+        }
+      }
+    },
+    "本地缓存": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokaler Cache"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Cache"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальный кэш"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地缓存"
+          }
+        }
+      }
+    },
+    "智能搜索": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intelligente Suche"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart Search"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Умный поиск"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能搜索"
+          }
+        }
+      }
+    },
+    "打开设置": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть настройки"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开设置"
+          }
+        }
+      }
+    },
+    "Mehr": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ещё"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多"
+          }
+        }
+      }
+    },
+    "Ton einschalten": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unmute"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить звук"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消静音"
+          }
+        }
+      }
+    },
+    "Stummschalten": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключить звук"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静音"
+          }
+        }
+      }
+    },
+    "Wiedergeben": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Воспроизвести"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放"
           }
         }
       }
