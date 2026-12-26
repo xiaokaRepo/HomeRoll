@@ -197,6 +197,12 @@ struct MemoryDTO: Decodable, Identifiable {
     struct MemoryData: Decodable { let year: Int? }
 }
 
+struct AlbumUserDTO: Decodable, Hashable {
+    struct User: Decodable, Hashable { let id: String; let name: String }
+    let user: User
+    var role: String? = nil
+}
+
 struct AlbumDTO: Decodable, Identifiable, Hashable {
     let id: String
     let albumName: String
@@ -207,6 +213,20 @@ struct AlbumDTO: Decodable, Identifiable, Hashable {
     var updatedAt: String? = nil
     var endDate: String? = nil        // neuestes Foto im Album
     var shared: Bool? = nil           // mit anderen geteilt (dann gibt es Kommentare/Likes)
+    var albumUsers: [AlbumUserDTO]? = nil
+
+    var isSharedAlbum: Bool { shared == true || (albumUsers?.count ?? 0) > 1 }
+    var memberList: [AlbumMember] {
+        guard let list = albumUsers else { return [] }
+        var seen = Set<String>()
+        var out: [AlbumMember] = []
+        // 所有者排在最前
+        let sorted = list.sorted { ($0.role == "owner" ? 0 : 1) < ($1.role == "owner" ? 0 : 1) }
+        for item in sorted where seen.insert(item.user.id).inserted {
+            out.append(AlbumMember(id: item.user.id, name: item.user.name, role: item.role ?? "viewer"))
+        }
+        return out
+    }
 }
 
 /// Kommentar oder „Gefällt mir“ in einem geteilten Album (Immich: /activities).

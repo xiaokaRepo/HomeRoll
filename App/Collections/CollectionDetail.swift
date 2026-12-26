@@ -27,7 +27,12 @@ struct CollectionDetail: View {
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
         case .allAlbums: AlbumsListScreen(model: model)
         case .albumFolder(let id): AlbumsListScreen(model: model, folderID: id)
-        case .album(let a): AlbumScreen(ref: a)
+        case .album(let a):
+            if let dto = model.albums.first(where: { $0.id == a.id }), dto.isSharedAlbum {
+                SharedAlbumView(ref: a, initialInfo: dto)
+            } else {
+                AlbumScreen(ref: a)
+            }
         case .folder(let p): FolderScreen(path: p)
         case .allPeople:
             PeopleScreen(people: model.people)

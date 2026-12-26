@@ -117,7 +117,7 @@ struct RootView: View {
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
             // das Foto fliegt selbst aus seiner Kachel bzw. die Ansicht blendet ein
-            ViewerView(assets: req.assets, start: req.index, from: req.from)
+            ViewerView(assets: req.assets, start: req.index, from: req.from, sharedContext: req.sharedContext)
                 .preferredColorScheme(.dark)   // Fotos-Ansicht und Editor bleiben auch im hellen Modus dunkel
                 // durchsichtig: beim Wischen nach unten scheint das Raster durch, wie in Fotos (GitHub #63);
                 // den schwarzen Grund zeichnet der Viewer selbst und blendet ihn beim Ziehen aus

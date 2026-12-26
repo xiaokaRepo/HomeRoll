@@ -87,6 +87,7 @@ struct ViewerRequest: Identifiable {
     /// Kachel-Rahmen, aus der das Foto selbst herausfliegt (sonst Apples Zoom-Übergang, der das Raster dahinter
     /// verkleinert und weiße Ränder zeigt, GitHub #63)
     var from: CGRect? = nil
+    var sharedContext: SharedViewerContext? = nil
 }
 
 @MainActor @Observable
@@ -216,5 +217,23 @@ final class AppModel {
         let from = rect.flatMap { r in ImageCache.shared.get("\(list[i].id)-thumbnail") != nil ? r : nil }
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { viewer = ViewerRequest(assets: list, index: i, from: from) }
+    }
+
+    func openShared(_ assets: [Asset], at index: Int, from rect: CGRect?, owner: String? = nil, context: SharedViewerContext) {
+        guard !assets.isEmpty else { return }
+        var i = min(max(index, 0), assets.count - 1)
+        zoomRect = rect
+        zoomOwner = rect == nil ? nil : owner
+        zoomID = assets[i].id
+        var list = assets
+        if assets.count > 1001 {
+            let lo = max(0, i - 500), hi = min(assets.count, lo + 1001)
+            list = Array(assets[max(0, hi - 1001)..<hi]); i -= max(0, hi - 1001)
+        }
+        let from = rect.flatMap { r in
+            (ImageCache.shared.get("\(list[i].id)-preview") ?? ImageCache.shared.get("\(list[i].id)-thumbnail")) != nil ? r : nil
+        }
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { viewer = ViewerRequest(assets: list, index: i, from: from, sharedContext: context) }
     }
 }

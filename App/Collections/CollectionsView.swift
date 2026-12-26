@@ -100,6 +100,7 @@ struct CollectionsView: View {
     @State private var model = CollectionsModel()
     @State private var memories = MemoryCenter.shared
     @State private var path = NavigationPath()
+    @Namespace private var albumZoom
     private var side: CGFloat { [100, 128, 160][min(2, max(0, cardSize))] }
     @AppStorage("collapsedSections") private var collapsedRaw = ""
     @AppStorage("sectionOrder") private var orderRaw = ""
@@ -155,7 +156,11 @@ struct CollectionsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: CollectionRoute.self) { r in
                 if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
-                else { CollectionDetail(route: r, model: model) }
+                else if case .album(let a) = r,
+                        model.albums.first(where: { $0.id == a.id })?.isSharedAlbum == true {
+                    CollectionDetail(route: r, model: model)
+                        .navigationTransition(.zoom(sourceID: "shared-album-\(a.id)", in: albumZoom))
+                } else { CollectionDetail(route: r, model: model) }
             }
             .navigationDestination(for: Trip.self) { t in AssetGridScreen(title: t.title, subtitle: tripRange(t), assets: t.assets) }
             .navigationDestination(for: DayGroup.self) { d in AssetGridScreen(title: d.title, subtitle: Fmt.weekdayDay.string(from: d.day), assets: d.assets) }
@@ -373,11 +378,20 @@ struct CollectionsView: View {
         row {
             Button { newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
             ForEach((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)) { a in
-                NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
-                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
+                if a.isSharedAlbum {
+                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                        SharedAlbumCard(album: a)
+                    }
+                    .matchedTransitionSource(id: "shared-album-\(a.id)", in: albumZoom)
+                    .buttonStyle(.plain)
+                    .albumContextMenu(a)
+                } else {
+                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                        SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
+                    }
+                    .buttonStyle(.plain)
+                    .albumContextMenu(a)
                 }
-                .buttonStyle(.plain)
-                .albumContextMenu(a)
             }
         }
     }

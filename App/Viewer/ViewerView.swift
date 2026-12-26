@@ -26,6 +26,7 @@ struct ViewerView: View {
     /// Eigener Rückflug in die Kachel (GitHub #63): Rahmen des fliegenden Fotos auf dem Bildschirm
     @State private var flyRect: CGRect?
     @State private var flyImage: UIImage?
+    @State private var flyCornerRadius: CGFloat = 0
     @State private var screen: CGSize = .zero
     /// Deckkraft des schwarzen Grunds (Hin- und Rückflug blenden ihn mit, Wischen zusätzlich über dragProgress)
     @State private var blackLevel: Double = 1
@@ -36,11 +37,17 @@ struct ViewerView: View {
     @State private var neighborsReady = false
     /// Deckkraft von Foto und Leisten (ohne Kachel: Ein-/Ausblenden statt Flug)
     @State private var shown: Double = 0
+    let sharedContext: SharedViewerContext?
+    @State private var savedIDs: Set<String> = []
+    @State private var savingID: String?
+    @State private var confirmRemoveFromAlbum: Asset?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
 
-    init(assets: [Asset], start: Int, from: CGRect? = nil) {
+    init(assets: [Asset], start: Int, from: CGRect? = nil, sharedContext: SharedViewerContext? = nil) {
+        self.sharedContext = sharedContext
         _assets = State(initialValue: assets)
         var map: [String: Int] = [:]; map.reserveCapacity(assets.count)
         for (i, a) in assets.enumerated() { map[a.id] = i }
@@ -54,6 +61,7 @@ struct ViewerView: View {
            let img = ImageCache.shared.get("\(assets[start].id)-preview") ?? ImageCache.shared.get("\(assets[start].id)-thumbnail") {
             _flyRect = State(initialValue: from)
             _flyImage = State(initialValue: img)
+            _flyCornerRadius = State(initialValue: sharedContext?.sourceCornerRadius ?? 0)
             _flyInPending = State(initialValue: true)
             _neighborsReady = State(initialValue: false)
             _shown = State(initialValue: 1)
@@ -114,7 +122,7 @@ struct ViewerView: View {
             if let r = flyRect, let img = flyImage {
                 Image(uiImage: img).resizable().scaledToFill()
                     .frame(width: r.width, height: r.height)
-                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: flyCornerRadius, style: .continuous))
                     .position(x: r.midX, y: r.midY)
                     .opacity(shown)
                     .ignoresSafeArea()
@@ -156,6 +164,9 @@ struct ViewerView: View {
         .statusBarHidden(!chrome)
         .onChange(of: selection, initial: true) { _, id in
             app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
+            if let ctx = sharedContext {
+                app.zoomRect = ctx.frameForID(id)
+            }
             if let i = indexMap[id], i != windowCenter { windowCenter = i }
             if stripScrubbing { video.stop(); return }
             settled(id)
@@ -199,19 +210,46 @@ struct ViewerView: View {
                     .preferredColorScheme(.dark)   // wie die Fotos-Ansicht immer dunkel (Bögen erben das Fenster-Erscheinungsbild)
             }
         }
+        .confirmationDialog(
+            String(localized: "从共享相册移出"),
+            isPresented: Binding(get: { confirmRemoveFromAlbum != nil }, set: { if !$0 { confirmRemoveFromAlbum = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let target = confirmRemoveFromAlbum, let ctx = sharedContext {
+                Button(String(localized: "Aus Album entfernen"), role: .destructive) {
+                    confirmRemoveFromAlbum = nil
+                    Task {
+                        await AlbumActions.remove(ctx.albumID, [target.id])
+                        ctx.onRemoveFromAlbum(target.id)
+                        app.toast(String(localized: "Aus Album entfernt"))
+                        removeLocal(target)
+                    }
+                }
+            }
+        } message: {
+            Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek."))
+        }
     }
 
     /// Wie in Fotos: das Foto gleitet von der Fingerposition in seine Kachel, das Raster dahinter bleibt unverändert;
     /// die Kachel bleibt leer, bis es angekommen ist. Ohne bekannte Kachel (andere Raster) Apples Zoom-Übergang.
     private func flyBack() {
-        guard flyRect == nil, let target = app.zoomRect, let a = current, a.id == app.zoomID, !ViewerZoom.zoomed,
+        let rawTarget = sharedContext.flatMap { ctx in current.flatMap { ctx.frameForID($0.id) } } ?? app.zoomRect
+        let onScreen = rawTarget.map { $0.intersects(CGRect(origin: .zero, size: screen)) } ?? false
+        guard !reduceMotion, flyRect == nil, onScreen, let target = rawTarget, let a = current, a.id == app.zoomID, !ViewerZoom.zoomed,
               screen.width > 0, screen.height > 0, screen.height > screen.width,
               let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview")
                 ?? ImageCache.shared.get("\(a.id)-thumbnail") else { fadeOut(); return }
         flyImage = img
+        flyCornerRadius = 0
         flyRect = photoRect(a, scale: 1 - dragProgress * 0.3, offset: drag)
         video.stop()
-        withAnimation(.spring(duration: 0.34, bounce: 0)) { flyRect = target; blackLevel = 0 } completion: {
+        let targetRadius = sharedContext?.sourceCornerRadius ?? 0
+        withAnimation(.spring(duration: 0.34, bounce: 0)) {
+            flyRect = target
+            flyCornerRadius = targetRadius
+            blackLevel = 0
+        } completion: {
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { app.viewer = nil }
         }
@@ -228,14 +266,19 @@ struct ViewerView: View {
 
     /// Hinflug: von der Kachel auf die eingepasste Größe, Schwarz blendet mit ein; danach übernimmt die Seite.
     private func flyIn() {
-        guard let a = current, screen.width > 0, screen.height > 0 else {
-            flyRect = nil; flyImage = nil; blackLevel = 1; neighborsReady = true
+        guard !reduceMotion, let a = current, screen.width > 0, screen.height > 0 else {
+            flyRect = nil; flyImage = nil; flyCornerRadius = 0
+            withAnimation(.easeOut(duration: reduceMotion ? 0.18 : 0)) { blackLevel = 1 }
+            neighborsReady = true
             startMediaIfReady(selection)
             prefetchNeighbors(around: selection)
             return
         }
         withAnimation(.easeOut(duration: 0.20)) { blackLevel = 1 }
-        withAnimation(.spring(duration: 0.30, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero) } completion: {
+        withAnimation(.spring(duration: 0.30, bounce: 0)) {
+            flyRect = photoRect(a, scale: 1, offset: .zero)
+            flyCornerRadius = 0
+        } completion: {
             guard flyRect != nil, app.viewer != nil else { return }
             flyRect = nil
             flyImage = nil
@@ -303,14 +346,34 @@ struct ViewerView: View {
             }
             .glassEffect(.regular.interactive(), in: .circle)
             Spacer()
-            VStack(spacing: 1) {
-                Text(Fmt.relativeDay(a.date)).font(.system(size: 16, weight: .semibold))
-                Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
-                    .font(.system(size: 12)).opacity(0.8)
+            if let ctx = sharedContext {
+                let uploader = ctx.members.first { $0.id == a.ownerId } ?? ctx.members.first
+                HStack(spacing: 9) {
+                    if let u = uploader {
+                        UserAvatar(id: u.id, name: u.name, size: 28)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let u = uploader, !u.name.isEmpty {
+                            Text(u.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        }
+                        Text(Fmt.relativeDay(a.date)).font(.system(size: 11)).opacity(0.8).lineLimit(1)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.leading, uploader != nil ? 6 : 16)
+                .padding(.trailing, 16)
+                .padding(.vertical, 5)
+                .glassEffect(.regular, in: .capsule)
+            } else {
+                VStack(spacing: 1) {
+                    Text(Fmt.relativeDay(a.date)).font(.system(size: 16, weight: .semibold))
+                    Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
+                        .font(.system(size: 12)).opacity(0.8)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .glassEffect(.regular, in: .capsule)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 6)
-            .glassEffect(.regular, in: .capsule)
             Spacer()
             if a.isVideo {
                 Button { video.muted.toggle() } label: {
@@ -375,7 +438,60 @@ struct ViewerView: View {
     }
 
     @ViewBuilder private func bottomBar(_ a: Asset) -> some View {
-        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) } else { normalBar(a) }
+        if a.isLocalOnly { localBar(a) }
+        else if a.trashedAt != nil { trashBar(a) }
+        else if sharedContext != nil { sharedAlbumBar(a) }
+        else { normalBar(a) }
+    }
+
+    /// 共享相册查看器底栏（Potluck 风格精简版）：仅保留 Save → Saved 胶囊 + 红色移出按钮，无表情/点赞。
+    private func sharedAlbumBar(_ a: Asset) -> some View {
+        let isSaved = savedIDs.contains(a.id)
+        let isSaving = savingID == a.id
+        return HStack(spacing: 14) {
+            Button {
+                guard !isSaved, savingID == nil else { return }
+                savingID = a.id
+                Task {
+                    let ok = await SharedAlbumSave.save(a, app: app)
+                    if ok {
+                        withAnimation(.snappy) { _ = savedIDs.insert(a.id) }
+                    }
+                    savingID = nil
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if isSaving {
+                        ProgressView().controlSize(.small).tint(.black)
+                    } else {
+                        Image(systemName: isSaved ? "checkmark" : "square.and.arrow.down")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    Text(isSaved ? String(localized: "已保存") : String(localized: "保存"))
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(isSaved ? Color.white : Color.black)
+                .padding(.horizontal, 26)
+                .frame(height: 50)
+                .background(Capsule().fill(isSaved ? Color(white: 0.24) : Color.white))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSaving)
+            .accessibilityLabel(isSaved ? String(localized: "已保存") : String(localized: "保存到相册"))
+
+            Button(role: .destructive) {
+                confirmRemoveFromAlbum = a
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(.red)
+                    .frame(width: 50, height: 50)
+                    .contentShape(.rect)
+            }
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel(String(localized: "从共享相册移出"))
+        }
+        .padding(.bottom, 8)
     }
 
     /// Noch nicht gesichert: status + 直接提供「重新上传」和「从 iPhone 删除」操作。
