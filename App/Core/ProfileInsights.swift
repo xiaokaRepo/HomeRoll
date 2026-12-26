@@ -336,9 +336,19 @@ struct ServerStatusCard: View {
     let storage: ServerStorageDTO?
     let serverStats: ServerStatisticsDTO?
     let workers: [WorkerQueueItem]
+    @State private var showFailedAlert = false
 
     private var activeCount: Int { workers.reduce(0) { $0 + $1.pending } }
     private var failedCount: Int { workers.reduce(0) { $0 + $1.failed } }
+    private var failedSummary: String {
+        workers.filter { $0.failed > 0 }
+            .map { "\($0.title): \($0.failed)" }
+            .joined(separator: "\n")
+    }
+    private var jobsAdminURL: URL? {
+        guard let base = ImmichClient.shared.baseURL else { return nil }
+        return base.appendingPathComponent("admin/jobs-status")
+    }
 
     private var workerSummaryColor: Color {
         if failedCount > 0 { return .orange }
@@ -417,12 +427,27 @@ struct ServerStatusCard: View {
                                 .font(.subheadline.weight(.semibold))
                         }
                         Spacer()
-                        Text(workerSummaryText)
-                            .font(.caption.weight(.medium).monospacedDigit())
-                            .foregroundStyle(workerSummaryColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(workerSummaryColor.opacity(0.12)))
+                        if failedCount > 0 {
+                            Button { showFailedAlert = true } label: {
+                                HStack(spacing: 3) {
+                                    Text(workerSummaryText)
+                                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                                }
+                                .font(.caption.weight(.medium).monospacedDigit())
+                                .foregroundStyle(workerSummaryColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(workerSummaryColor.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(workerSummaryText)
+                                .font(.caption.weight(.medium).monospacedDigit())
+                                .foregroundStyle(workerSummaryColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(workerSummaryColor.opacity(0.12)))
+                        }
                     }
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
@@ -433,7 +458,15 @@ struct ServerStatusCard: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 1)
+        .alert(String(localized: "服务端失败任务"), isPresented: $showFailedAlert) {
+            if let url = jobsAdminURL {
+                Button(String(localized: "打开管理页")) { UIApplication.shared.open(url) }
+            }
+            Button(String(localized: "好"), role: .cancel) {}
+        } message: {
+            Text(failedSummary)
+        }
     }
 }
 

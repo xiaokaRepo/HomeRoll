@@ -103,6 +103,30 @@ struct PinCard: View {
                 .overlay(alignment: .bottomLeading) {
                     Text(item.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).padding(12)
                 }
+        case .category(.favorites) where cover == nil:
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.pink.opacity(0.68), Color.red.opacity(0.82)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: side, height: side)
+                .overlay {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 34, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .offset(y: -10)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    Text(item.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .shadow(radius: 4)
+                        .padding(12)
+                }
         default:
             SmallCard(assetID: cover, title: item.title,
                       badge: item == .category(.favorites) ? "heart.fill" : item == .category(.videos) ? "video.fill" : nil)

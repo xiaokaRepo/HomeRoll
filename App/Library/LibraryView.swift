@@ -263,9 +263,9 @@ struct LibraryHeader: View {
                         }
                     }
                 } else {
-                    BackupStatusButton { app.showBackup = true }
-                    GlassEffectContainer {
+                    GlassEffectContainer(spacing: 8) {
                         HStack(spacing: 8) {
+                            BackupStatusButton { app.showBackup = true }
                             Menu { libraryMenu } label: {
                                 Image(systemName: "line.3.horizontal.decrease")
                                     .font(.system(size: 17, weight: .semibold))
@@ -273,7 +273,7 @@ struct LibraryHeader: View {
                                     .frame(width: 44, height: 44)
                                     .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
                             }
-                            .glassEffect(.regular.interactive(), in: .circle)
+                            .glassEffect(.regular.tint(Color.appBackground.opacity(0.22)).interactive(), in: .circle)
                             .accessibilityLabel(String(localized: "Filter"))
                             Button { withAnimation(.snappy) { app.selecting = true } } label: {
                                 Text(String(localized: "Auswählen"))
@@ -284,7 +284,7 @@ struct LibraryHeader: View {
                                     .padding(.horizontal, 14)
                                     .frame(height: 44)
                             }
-                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .glassEffect(.regular.tint(Color.appBackground.opacity(0.22)).interactive(), in: .capsule)
                         }
                     }
                 }
@@ -396,7 +396,7 @@ private struct BackupStatusButton: View {
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect(.regular.tint(Color.appBackground.opacity(0.22)).interactive(), in: .circle)
             if let badge = badgeText {
                 Text(badge)
                     .font(.system(size: 10, weight: .bold).monospacedDigit())

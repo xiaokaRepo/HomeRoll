@@ -152,58 +152,78 @@ struct SearchView: View {
 
     // MARK: Suchleiste
 
-    private var searchBar: some View {
-        HStack(spacing: 12) {
-            Button { app.tab = .collections; dismiss() } label: {
-                Image(systemName: "square.stack.fill").font(.system(size: 20)).foregroundStyle(.primary).frame(width: 54, height: 54).contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                ForEach(tokens) { t in
-                    Button { withAnimation(.snappy) { tokens.removeAll { $0 == t } } } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: t.icon).font(.system(size: 12))
-                            // ab drei Kärtchen nur noch das Symbol, sonst passt das Tippfeld nicht mehr
-                            if tokens.count < 3 { Text(t.title).font(.system(size: 15, weight: .semibold)).lineLimit(1) }
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, 9).frame(height: 30)
-                        .background(Capsule().fill(Color.blue.opacity(0.35)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                TextField(tokens.isEmpty ? String(localized: "Mediathek durchsuchen …") : "", text: $query)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .frame(minWidth: 50)
-                    .onSubmit { remember() }
-                    .onKeyPress(.delete) {
-                        // wie Apple: Löschen im leeren Feld entfernt das letzte Kärtchen
-                        guard query.isEmpty, !tokens.isEmpty else { return .ignored }
-                        _ = withAnimation(.snappy) { tokens.removeLast() }; return .handled
-                    }
-                if active {
-                    // Suchbegriff löschen und gleich weitertippen (GitHub #49): große Trefferfläche, sonst nahm auf dem
-                    // iPhone die Glasfläche drumherum den Fingertipp
-                    Button { query = ""; tokens = []; focused = true } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .frame(width: 44, height: 54).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, -12)
-                    .accessibilityLabel(String(localized: "Löschen"))
-                }
-            }
-            .padding(.horizontal, 16).frame(height: 54)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.primary).frame(width: 54, height: 54).contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
+    private var backTabIcon: String {
+        switch app.tab {
+        case .library: "photo.on.rectangle.angled"
+        case .collections: "square.stack.fill"
+        case .profile: "person.crop.circle.fill"
         }
-        .padding(.horizontal, 20).padding(.bottom, 6)
+    }
+
+    private var searchBar: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Button { dismiss() } label: {
+                    Image(systemName: backTabIcon)
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: BottomBar.barHeight, height: BottomBar.barHeight)
+                        .contentShape(.rect)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Schließen"))
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    ForEach(tokens) { t in
+                        Button { withAnimation(.snappy) { tokens.removeAll { $0 == t } } } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: t.icon).font(.system(size: 12))
+                                // ab drei Kärtchen nur noch das Symbol, sonst passt das Tippfeld nicht mehr
+                                if tokens.count < 3 { Text(t.title).font(.system(size: 15, weight: .semibold)).lineLimit(1) }
+                            }
+                            .fixedSize()
+                            .padding(.horizontal, 9).frame(height: 30)
+                            .background(Capsule().fill(Color.blue.opacity(0.35)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    TextField(tokens.isEmpty ? String(localized: "Mediathek durchsuchen …") : "", text: $query)
+                        .focused($focused)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .frame(minWidth: 50)
+                        .onSubmit { remember() }
+                        .onKeyPress(.delete) {
+                            // wie Apple: Löschen im leeren Feld entfernt das letzte Kärtchen
+                            guard query.isEmpty, !tokens.isEmpty else { return .ignored }
+                            _ = withAnimation(.snappy) { tokens.removeLast() }; return .handled
+                        }
+                    if active {
+                        // Suchbegriff löschen und gleich weitertippen (GitHub #49): große Trefferfläche, sonst nahm auf dem
+                        // iPhone die Glasfläche drumherum den Fingertipp
+                        Button { query = ""; tokens = []; focused = true } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 44, height: BottomBar.barHeight).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, -12)
+                        .accessibilityLabel(String(localized: "Löschen"))
+                    }
+                }
+                .padding(.horizontal, 16).frame(height: BottomBar.barHeight)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: BottomBar.barHeight, height: BottomBar.barHeight)
+                        .contentShape(.rect)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Schließen"))
+            }
+        }
+        .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
     // MARK: Startseite (leeres Feld)

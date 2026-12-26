@@ -132,7 +132,20 @@ struct ViewerView: View {
                             stripScrubbing = on
                             if !on { settled(selection) }
                         }
-                        .frame(height: 30).padding(.bottom, 10)
+                        .frame(height: 30)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .black, location: 0.06),
+                                    .init(color: .black, location: 0.94),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .padding(.bottom, 10)
                     }
                     bottomBar(a)
                 }
@@ -221,7 +234,8 @@ struct ViewerView: View {
             prefetchNeighbors(around: selection)
             return
         }
-        withAnimation(.spring(duration: 0.30, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero); blackLevel = 1 } completion: {
+        withAnimation(.easeOut(duration: 0.20)) { blackLevel = 1 }
+        withAnimation(.spring(duration: 0.30, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero) } completion: {
             guard flyRect != nil, app.viewer != nil else { return }
             flyRect = nil
             flyImage = nil

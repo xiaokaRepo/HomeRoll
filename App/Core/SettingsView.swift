@@ -315,8 +315,8 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(16)
-            .contentMargins(.top, 4, for: .scrollContent)
+            .listSectionSpacing(12)
+            .contentMargins(.top, 2, for: .scrollContent)
             .contentMargins(.bottom, embedded ? 96 : 16, for: .scrollContent)
             .collapseTabsOnScroll(active: embedded)
             .refreshable {

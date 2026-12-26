@@ -34,6 +34,11 @@ struct BackupView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(title).font(.headline)
                             Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                            if !engine.fullLibrary, let cutoff = engine.importCutoff {
+                                Text(String(localized: "仅备份 \(cutoff.formatted(date: .abbreviated, time: .omitted)) 起的新照片"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .padding(.vertical, 4)
