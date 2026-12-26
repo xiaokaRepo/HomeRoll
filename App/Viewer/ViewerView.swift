@@ -119,12 +119,19 @@ struct ViewerView: View {
                             safeTop: safeInsets.top,
                             safeBottom: safeInsets.bottom
                         )
-                        Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
-                             live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero,
-                             compactCard: true)
-                            .frame(width: cardRect.width, height: cardRect.height)
-                            .clipShape(RoundedRectangle(cornerRadius: ctx.viewerCornerRadius, style: .continuous))
-                            .position(x: cardRect.midX, y: cardRect.midY)
+                        // 与 flyRect 共享同一个忽略安全区的全屏坐标系，消除落位瞬间的垂直跳动
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .ignoresSafeArea()
+                            .overlay {
+                                Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
+                                     live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero,
+                                     compactCard: true)
+                                    .frame(width: cardRect.width, height: cardRect.height)
+                                    .clipShape(RoundedRectangle(cornerRadius: ctx.viewerCornerRadius, style: .continuous))
+                                    .position(x: cardRect.midX, y: cardRect.midY)
+                            }
+                            .ignoresSafeArea()
                             .tag(a.id)
                     } else {
                         Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
@@ -159,30 +166,37 @@ struct ViewerView: View {
                     if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
                     Spacer()
                     if a.isVideo, !video.unplayable { VideoControls(video: video).padding(.bottom, 6) }
-                    if neighborsReady && (assets.count > 1 || a.isVideo) {
-                        if sharedContext != nil {
-                            PotluckStrip(assets: assets, selection: $selection)
-                                .padding(.bottom, 10)
-                        } else {
-                            ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
-                                stripScrubbing = on
-                                if !on { settled(selection) }
-                            }
-                            .frame(height: 30)
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0),
-                                        .init(color: .black, location: 0.06),
-                                        .init(color: .black, location: 0.94),
-                                        .init(color: .clear, location: 1)
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
+                    if assets.count > 1 || a.isVideo {
+                        Group {
+                            if sharedContext != nil {
+                                if neighborsReady {
+                                    PotluckStrip(assets: assets, selection: $selection)
+                                } else {
+                                    Color.clear.frame(height: 50)
+                                }
+                            } else if neighborsReady {
+                                ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
+                                    stripScrubbing = on
+                                    if !on { settled(selection) }
+                                }
+                                .frame(height: 30)
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0),
+                                            .init(color: .black, location: 0.06),
+                                            .init(color: .black, location: 0.94),
+                                            .init(color: .clear, location: 1)
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
                                 )
-                            )
-                            .padding(.bottom, 10)
+                            } else {
+                                Color.clear.frame(height: 30)
+                            }
                         }
+                        .padding(.bottom, 10)
                     }
                     bottomBar(a)
                 }
@@ -277,7 +291,7 @@ struct ViewerView: View {
         withAnimation(.easeOut(duration: 0.14)) {
             blackLevel = 0
         }
-        withAnimation(.spring(duration: 0.34, bounce: 0.04)) {
+        withAnimation(.spring(duration: 0.28, bounce: 0)) {
             flyRect = target
             flyCornerRadius = targetRadius
         } completion: {
@@ -306,17 +320,29 @@ struct ViewerView: View {
             return
         }
         let endRadius = sharedContext?.viewerCornerRadius ?? 0
-        withAnimation(.easeOut(duration: 0.22)) { blackLevel = 1 }
-        withAnimation(.spring(duration: 0.36, bounce: 0.10)) {
+        withAnimation(.easeOut(duration: 0.20)) { blackLevel = 1 }
+        // 临界阻尼弹簧（bounce: 0），消除落地过冲抖动
+        withAnimation(.spring(duration: 0.30, bounce: 0)) {
             flyRect = photoRect(a, scale: 1, offset: .zero)
             flyCornerRadius = endRadius
         } completion: {
             guard flyRect != nil, app.viewer != nil else { return }
-            flyRect = nil
-            flyImage = nil
-            neighborsReady = true
-            startMediaIfReady(selection)
-            prefetchNeighbors(around: selection)
+            // 无动画瞬切到已就位的 TabView，避免销毁 flyRect 时产生闪帧
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                flyRect = nil
+                flyImage = nil
+            }
+            // 延后一帧再挂载邻居页与缩略图条，避免落地同帧抢占主线程
+            Task { @MainActor in
+                await Task.yield()
+                guard app.viewer != nil else { return }
+                withAnimation(.easeOut(duration: 0.16)) {
+                    neighborsReady = true
+                }
+                startMediaIfReady(selection)
+                prefetchNeighbors(around: selection)
+            }
         }
     }
 

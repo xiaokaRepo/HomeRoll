@@ -929,9 +929,13 @@ struct PotluckStrip: View {
                 .padding(.vertical, 4)
             }
             .frame(height: 50)
-            .onChange(of: selection, initial: true) { _, id in
-                withAnimation(.easeOut(duration: 0.2)) {
+            .onChange(of: selection, initial: true) { old, id in
+                if old == id {
                     proxy.scrollTo(id, anchor: .center)
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
                 }
             }
         }
