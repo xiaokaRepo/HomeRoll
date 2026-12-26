@@ -364,23 +364,59 @@ struct ViewerView: View {
         if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) } else { normalBar(a) }
     }
 
-    /// Noch nicht gesichert: Bearbeiten, Favorit usw. gehen erst, wenn das Foto auf dem Server ist
+    /// Noch nicht gesichert: status + 直接提供「重新上传」和「从 iPhone 删除」操作。
     private func localBar(_ a: Asset) -> some View {
-        HStack(spacing: 8) {
-            if case .uploading(let p) = LocalPending.shared.badges[a.id] {
-                ProgressView(value: p).progressViewStyle(.circular).controlSize(.small).tint(.white)
-                Text(String(localized: "Wird gesichert …"))
-            } else if LocalPending.shared.badges[a.id] == .processing {
-                Image(systemName: "checkmark.icloud")
-                Text(String(localized: "Gesichert, wird verarbeitet …"))
-            } else {
-                Image(systemName: "icloud.slash")
-                Text(String(localized: "Noch nicht gesichert"))
+        let isUploading: Bool = {
+            if case .uploading = LocalPending.shared.badges[a.id] { return true }
+            return false
+        }()
+        return GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    if case .uploading(let p) = LocalPending.shared.badges[a.id] {
+                        ProgressView(value: p).progressViewStyle(.circular).controlSize(.small).tint(.white)
+                        Text(String(localized: "Wird gesichert …"))
+                    } else if LocalPending.shared.badges[a.id] == .processing {
+                        Image(systemName: "checkmark.icloud")
+                        Text(String(localized: "Gesichert, wird verarbeitet …"))
+                    } else {
+                        Image(systemName: "icloud.slash")
+                        Text(String(localized: "Noch nicht gesichert"))
+                    }
+                }
+                .font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, 16).frame(height: 46)
+                .glassEffect(.regular, in: .capsule)
+
+                if !isUploading {
+                    Button {
+                        LocalPending.shared.reupload(a, app: app)
+                    } label: {
+                        Image(systemName: "arrow.clockwise.icloud")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 46, height: 46)
+                            .contentShape(.rect)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(String(localized: "重新上传"))
+
+                    Button {
+                        LocalPending.shared.deleteLocal(a, app: app) { removeLocal(a) }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.red)
+                            .frame(width: 46, height: 46)
+                            .contentShape(.rect)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(String(localized: "从 iPhone 删除"))
+                }
             }
         }
-        .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
-        .padding(.horizontal, 18).frame(height: 46)
-        .glassEffect(.regular, in: .capsule)
+        .buttonStyle(.plain)
         .padding(.bottom, 6)
     }
 

@@ -450,6 +450,7 @@ struct SettingsView: View {
     }
 
     private func refreshAll(showToast: Bool) async {
+        LocalPending.shared.resetRemoteCache()
         async let r1: Void = timeline.reload()
         async let r2: Void = stats.load()
         async let r3: Int64 = Task.detached {

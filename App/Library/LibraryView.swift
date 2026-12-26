@@ -523,7 +523,11 @@ struct AllGrid: View {
                   },
                   onToggle: { app.toggle($0) },
                   onSelect: { app.selected = $0.filter { !$0.hasPrefix(LocalPending.prefix) } },
-                  menu: { a in AssetMenuUIKit.context(a, app: app, timeline: timeline) },
+                  menu: { a in
+                      a.isLocalOnly
+                          ? AssetMenuUIKit.localContext(a, app: app, timeline: timeline)
+                          : AssetMenuUIKit.context(a, app: app, timeline: timeline)
+                  },
                   // nicht hinter der Einzelansicht oder in anderen Tabs weiterspielen (Akku, Leitung fürs Video vorn)
                   autoplay: app.autoplay && app.tab == .library && app.scale == .all && app.viewer == nil && app.memory == nil,
                   showsScrollIndicator: true,

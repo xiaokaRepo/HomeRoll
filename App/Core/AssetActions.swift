@@ -229,7 +229,9 @@ enum AssetActions {
         app.toast(ids.count == 1 ? String(localized: "Wiederhergestellt") : String(localized: "\(ids.count) wiederhergestellt"))
         Task {
             try? await ImmichClient.shared.restore(ids)
+            LocalPending.shared.resetRemoteCache()
             await timeline.reload()
+            LocalPending.shared.refresh()
         }
     }
 
@@ -687,6 +689,17 @@ struct AssetMenu: View {
 /// (das Raster hat UIKit-Kacheln, ein SwiftUI-`.contextMenu` je Kachel kostete beim Scrollen spürbar).
 @MainActor
 enum AssetMenuUIKit {
+    static func localContext(_ a: Asset, app: AppModel, timeline: TimelineStore, onRemove: (() -> Void)? = nil) -> UIMenu {
+        UIMenu(children: [
+            UIAction(title: String(localized: "重新上传"), image: UIImage(systemName: "arrow.clockwise.icloud")) { _ in
+                LocalPending.shared.reupload(a, app: app)
+            },
+            UIAction(title: String(localized: "从 iPhone 删除"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                LocalPending.shared.deleteLocal(a, app: app, onDone: onRemove)
+            },
+        ])
+    }
+
     static func context(_ a: Asset, app: AppModel, timeline: TimelineStore, onRemove: (() -> Void)? = nil) -> UIMenu {
         let ids = [a.id]
         func img(_ n: String) -> UIImage? { UIImage(systemName: n) }

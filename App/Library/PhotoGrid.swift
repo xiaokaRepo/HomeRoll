@@ -632,7 +632,7 @@ struct PhotoGrid: UIViewRepresentable {
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
             guard parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
-                  case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return nil }
+                  case .asset(let a, _) = parent.items[ip.item] else { return nil }
             let menu = parent.menu
             return UIContextMenuConfiguration(identifier: ip.item as NSNumber, previewProvider: { PreviewController(asset: a) },
                                               actionProvider: { _ in menu(a) })
@@ -723,17 +723,17 @@ struct PhotoGrid: UIViewRepresentable {
         // MARK: Ziehen & Ablegen (in andere Apps, z. B. Nachrichten, Notizen, Mail)
 
         func collectionView(_ cv: UICollectionView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
-            guard columns < GridZoom.dense, ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item] else { return [] }
+            guard columns < GridZoom.dense, ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return [] }
             // in der Auswahl: alle ausgewählten mitnehmen (wie Apple)
             if let sel = parent.selection, sel.contains(a.id) {
-                let all = parent.items.compactMap { i -> Asset? in if case .asset(let x, _) = i, sel.contains(x.id) { x } else { nil } }
+                let all = parent.items.compactMap { i -> Asset? in if case .asset(let x, _) = i, !x.isLocalOnly, sel.contains(x.id) { x } else { nil } }
                 return all.prefix(50).map(dragItem)
             }
             return [dragItem(a)]
         }
 
         func collectionView(_ cv: UICollectionView, itemsForAddingTo session: UIDragSession, at ip: IndexPath, point: CGPoint) -> [UIDragItem] {
-            guard ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item] else { return [] }
+            guard ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return [] }
             return [dragItem(a)]
         }
 
