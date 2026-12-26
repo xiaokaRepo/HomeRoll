@@ -502,26 +502,25 @@ struct AlbumsListScreen: View {
     var body: some View {
         let sort = AlbumSort(rawValue: sortRaw) ?? .modified
         ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
-                if folderID == nil {
-                    ForEach(folders.folders) { f in folderTile(f) }
-                    ForEach(smart.albums) { s in smartTile(s) }
+            VStack(spacing: 16) {
+                if folderID == nil && (!folders.folders.isEmpty || !smart.albums.isEmpty) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
+                        ForEach(folders.folders) { f in folderTile(f) }
+                        ForEach(smart.albums) { s in smartTile(s) }
+                    }
                 }
                 ForEach(visible(sort)) { a in
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
-                                .aspectRatio(1, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
-                        }
+                    Button {
+                        app.openAlbum(AlbumRef(id: a.id, name: a.albumName), info: a)
+                    } label: {
+                        SharedAlbumCard(album: a, fullWidth: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TilePressStyle())
                     .albumContextMenu(a)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
             .padding(.bottom, 90)
         }
         .background(Color.appBackground)

@@ -33,7 +33,7 @@ struct RootView: View {
         }
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) {
-            if !app.showSearch && app.viewer == nil {
+            if !app.showSearch && app.viewer == nil && app.albumOverlay == nil {
                 Group {
                     if app.selecting { SelectionBar() } else { BottomBar() }
                 }
@@ -41,6 +41,13 @@ struct RootView: View {
                 .frame(maxWidth: 600)
                 .padding(.horizontal, 22)
                 .padding(.bottom, 4)
+            }
+        }
+        .overlay {
+            if let req = app.albumOverlay {
+                AlbumDetailOverlay(request: req)
+                    .id(req.id)
+                    .zIndex(20)
             }
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
@@ -152,9 +159,14 @@ struct RootView: View {
                 let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""
                 app.tab = .collections
                 Task {
-                    var title = name
-                    if url.host == "album", title.isEmpty { title = (try? await ImmichClient.shared.albums())?.first { $0.id == id }?.albumName ?? "" }
-                    app.pendingRoute = url.host == "album" ? .album(AlbumRef(id: id, name: title)) : .person(PersonRef(id: id, name: title))
+                    let albums = (try? await ImmichClient.shared.albums()) ?? []
+                    let dto = albums.first { $0.id == id }
+                    let title = name.isEmpty ? (dto?.albumName ?? "") : name
+                    if url.host == "album" {
+                        app.openAlbum(AlbumRef(id: id, name: title), info: dto)
+                    } else {
+                        app.pendingRoute = .person(PersonRef(id: id, name: title))
+                    }
                 }
                 return
             }

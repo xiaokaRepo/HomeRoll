@@ -100,7 +100,6 @@ struct CollectionsView: View {
     @State private var model = CollectionsModel()
     @State private var memories = MemoryCenter.shared
     @State private var path = NavigationPath()
-    @Namespace private var albumZoom
     private var side: CGFloat { [100, 128, 160][min(2, max(0, cardSize))] }
     @AppStorage("collapsedSections") private var collapsedRaw = ""
     @AppStorage("sectionOrder") private var orderRaw = ""
@@ -156,11 +155,7 @@ struct CollectionsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: CollectionRoute.self) { r in
                 if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
-                else if case .album(let a) = r,
-                        model.albums.first(where: { $0.id == a.id })?.isSharedAlbum == true {
-                    CollectionDetail(route: r, model: model)
-                        .navigationTransition(.zoom(sourceID: "shared-album-\(a.id)", in: albumZoom))
-                } else { CollectionDetail(route: r, model: model) }
+                else { CollectionDetail(route: r, model: model) }
             }
             .navigationDestination(for: Trip.self) { t in AssetGridScreen(title: t.title, subtitle: tripRange(t), assets: t.assets) }
             .navigationDestination(for: DayGroup.self) { d in AssetGridScreen(title: d.title, subtitle: Fmt.weekdayDay.string(from: d.day), assets: d.assets) }
@@ -218,7 +213,7 @@ struct CollectionsView: View {
         switch sec {
         case .memories: section(sec, String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
         case .pinned: section(sec, String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
-        case .albums: section(sec, String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .albums: section(sec, String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums, addAction: { newAlbum = true }) { albumsRow }
         case .folders:
             if !FolderStore.shared.paths.isEmpty {
                 section(sec, String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
@@ -272,6 +267,7 @@ struct CollectionsView: View {
     // MARK: Abschnitts-Gerüst (einklappbar wie in Fotos)
 
     private func section<C: View>(_ sec: Sec, _ title: String, route: CollectionRoute? = nil, edit: Bool = false,
+                                  addAction: (() -> Void)? = nil,
                                   @ViewBuilder content: () -> C) -> some View {
         let collapsed = collapsedRaw.split(separator: "|").contains { $0 == sec.rawValue || $0 == title }
         return VStack(alignment: .leading, spacing: 14) {
@@ -287,6 +283,17 @@ struct CollectionsView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+                if let addAction {
+                    Button(action: addAction) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.blue)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Color.appFill2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Neues Album"))
+                }
                 if edit {
                     Button { editPinned = true } label: {
                         Text(String(localized: "Bearbeiten")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.blue)
@@ -375,25 +382,19 @@ struct CollectionsView: View {
     }
 
     private var albumsList: some View {
-        row {
-            Button { newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
-            ForEach((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)) { a in
-                if a.isSharedAlbum {
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
-                        SharedAlbumCard(album: a)
-                    }
-                    .matchedTransitionSource(id: "shared-album-\(a.id)", in: albumZoom)
-                    .buttonStyle(.plain)
-                    .albumContextMenu(a)
-                } else {
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
-                        SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
-                    }
-                    .buttonStyle(.plain)
-                    .albumContextMenu(a)
+        let sortedAlbums = (AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)
+        return VStack(spacing: 14) {
+            ForEach(sortedAlbums.prefix(6)) { a in
+                Button {
+                    app.openAlbum(AlbumRef(id: a.id, name: a.albumName), info: a)
+                } label: {
+                    SharedAlbumCard(album: a, fullWidth: true)
                 }
+                .buttonStyle(TilePressStyle())
+                .albumContextMenu(a)
             }
         }
+        .padding(.horizontal, 18)
     }
 
     private var foldersRow: some View {

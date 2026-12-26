@@ -199,6 +199,19 @@ final class AppModel {
     /// welches Raster das Foto geöffnet hat (nur dieses meldet beim Weiterwischen den neuen Kachel-Rahmen)
     var zoomOwner: String?
 
+    /// RootView 级 Potluck 相簿覆盖层与 3 图扇形封面坐标缓存
+    var albumOverlay: AlbumOverlayRequest?
+    var albumCardSources: [String: AlbumCardSource] = [:]
+    var flyingAlbumID: String?
+
+    func openAlbum(_ ref: AlbumRef, info: AlbumDTO? = nil) {
+        let source = albumCardSources[ref.id]
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) {
+            albumOverlay = AlbumOverlayRequest(ref: ref, initialInfo: info, source: source)
+        }
+    }
+
     func open(_ assets: [Asset], at index: Int, from rect: CGRect? = nil, owner: String? = nil) {
         guard !assets.isEmpty else { return }
         var i = min(max(index, 0), assets.count - 1)

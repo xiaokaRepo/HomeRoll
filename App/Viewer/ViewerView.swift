@@ -28,6 +28,12 @@ struct ViewerView: View {
     @State private var flyImage: UIImage?
     @State private var flyCornerRadius: CGFloat = 0
     @State private var screen: CGSize = .zero
+    @State private var safeInsets: EdgeInsets = .init()
+
+    private struct ScreenMetrics: Equatable {
+        let size: CGSize
+        let insets: EdgeInsets
+    }
     /// Deckkraft des schwarzen Grunds (Hin- und Rückflug blenden ihn mit, Wischen zusätzlich über dragProgress)
     @State private var blackLevel: Double = 1
     /// Hinflug aus der Kachel startet, sobald die Bildschirmgröße bekannt ist
@@ -93,20 +99,40 @@ struct ViewerView: View {
         ZStack {
             Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5)))   // Raster scheint schnell durch (#63)
                 // ganzes Fenster = Fläche + sichere Ränder; ohne die Ränder landete der Hinflug ~48 pt zu hoch (GitHub #72)
-                .onGeometryChange(for: CGSize.self) { g in
-                    CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
-                           height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
-                } action: { size in
-                    screen = size
+                .onGeometryChange(for: ScreenMetrics.self) { g in
+                    ScreenMetrics(
+                        size: CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
+                                     height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom),
+                        insets: g.safeAreaInsets
+                    )
+                } action: { m in
+                    screen = m.size
+                    safeInsets = m.insets
                     if flyInPending { flyInPending = false; flyIn() }
                     else if shown == 0 { withAnimation(.easeOut(duration: 0.22)) { shown = 1; blackLevel = 1 } }
                 }
                 .ignoresSafeArea()
             TabView(selection: $selection) {
                 ForEach(windowAssets) { a in
-                    Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
-                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
-                        .tag(a.id)
+                    if let ctx = sharedContext {
+                        let cardRect = AlbumGridMetrics.viewerCardRect(
+                            ratio: max(0.05, a.ratio),
+                            screenSize: screen == .zero ? CGSize(width: 390, height: 844) : screen,
+                            safeTop: safeInsets.top,
+                            safeBottom: safeInsets.bottom
+                        )
+                        Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
+                             live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero,
+                             compactCard: true)
+                            .frame(width: cardRect.width, height: cardRect.height)
+                            .clipShape(RoundedRectangle(cornerRadius: ctx.viewerCornerRadius, style: .continuous))
+                            .position(x: cardRect.midX, y: cardRect.midY)
+                            .tag(a.id)
+                    } else {
+                        Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
+                             live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
+                            .tag(a.id)
+                    }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -136,24 +162,29 @@ struct ViewerView: View {
                     Spacer()
                     if a.isVideo, !video.unplayable { VideoControls(video: video).padding(.bottom, 6) }
                     if neighborsReady && (assets.count > 1 || a.isVideo) {
-                        ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
-                            stripScrubbing = on
-                            if !on { settled(selection) }
-                        }
-                        .frame(height: 30)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .black, location: 0.06),
-                                    .init(color: .black, location: 0.94),
-                                    .init(color: .clear, location: 1)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
+                        if sharedContext != nil {
+                            PotluckStrip(assets: assets, selection: $selection)
+                                .padding(.bottom, 10)
+                        } else {
+                            ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
+                                stripScrubbing = on
+                                if !on { settled(selection) }
+                            }
+                            .frame(height: 30)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0),
+                                        .init(color: .black, location: 0.06),
+                                        .init(color: .black, location: 0.94),
+                                        .init(color: .clear, location: 1)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
                             )
-                        )
-                        .padding(.bottom, 10)
+                            .padding(.bottom, 10)
+                        }
                     }
                     bottomBar(a)
                 }
@@ -241,14 +272,16 @@ struct ViewerView: View {
               let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview")
                 ?? ImageCache.shared.get("\(a.id)-thumbnail") else { fadeOut(); return }
         flyImage = img
-        flyCornerRadius = 0
+        flyCornerRadius = sharedContext?.viewerCornerRadius ?? 0
         flyRect = photoRect(a, scale: 1 - dragProgress * 0.3, offset: drag)
         video.stop()
         let targetRadius = sharedContext?.sourceCornerRadius ?? 0
-        withAnimation(.spring(duration: 0.34, bounce: 0)) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            blackLevel = 0
+        }
+        withAnimation(.spring(duration: 0.34, bounce: 0.04)) {
             flyRect = target
             flyCornerRadius = targetRadius
-            blackLevel = 0
         } completion: {
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { app.viewer = nil }
@@ -274,10 +307,11 @@ struct ViewerView: View {
             prefetchNeighbors(around: selection)
             return
         }
-        withAnimation(.easeOut(duration: 0.20)) { blackLevel = 1 }
-        withAnimation(.spring(duration: 0.30, bounce: 0)) {
+        let endRadius = sharedContext?.viewerCornerRadius ?? 0
+        withAnimation(.easeOut(duration: 0.22)) { blackLevel = 1 }
+        withAnimation(.spring(duration: 0.36, bounce: 0.10)) {
             flyRect = photoRect(a, scale: 1, offset: .zero)
-            flyCornerRadius = 0
+            flyCornerRadius = endRadius
         } completion: {
             guard flyRect != nil, app.viewer != nil else { return }
             flyRect = nil
@@ -296,12 +330,24 @@ struct ViewerView: View {
 
     /// Bildschirm-Rahmen des eingepassten Fotos (wie ZoomScroll es zeigt), verkleinert/verschoben wie beim Wischen.
     private func photoRect(_ a: Asset, scale k: CGFloat, offset: CGSize) -> CGRect {
-        let ratio = max(0.05, a.ratio)
-        let fit = screen.width / screen.height > ratio
-            ? CGSize(width: screen.height * ratio, height: screen.height)
-            : CGSize(width: screen.width, height: screen.width / ratio)
-        let size = CGSize(width: fit.width * k, height: fit.height * k)
-        return CGRect(x: screen.width / 2 + offset.width - size.width / 2, y: screen.height / 2 + offset.height - size.height / 2,
+        let base: CGRect
+        if sharedContext != nil {
+            base = AlbumGridMetrics.viewerCardRect(
+                ratio: max(0.05, a.ratio),
+                screenSize: screen,
+                safeTop: safeInsets.top,
+                safeBottom: safeInsets.bottom
+            )
+        } else {
+            let ratio = max(0.05, a.ratio)
+            let fit = screen.width / screen.height > ratio
+                ? CGSize(width: screen.height * ratio, height: screen.height)
+                : CGSize(width: screen.width, height: screen.width / ratio)
+            base = CGRect(x: screen.width / 2 - fit.width / 2, y: screen.height / 2 - fit.height / 2,
+                          width: fit.width, height: fit.height)
+        }
+        let size = CGSize(width: base.width * k, height: base.height * k)
+        return CGRect(x: base.midX + offset.width - size.width / 2, y: base.midY + offset.height - size.height / 2,
                       width: size.width, height: size.height)
     }
 
@@ -663,6 +709,7 @@ private struct Page: View {
     let live: LiveMode
     let analysis: PhotoAnalysis
     var dragging = false
+    var compactCard = false
 
     var body: some View {
         Group {
@@ -670,7 +717,7 @@ private struct Page: View {
                 VideoPage(asset: asset, video: video, chrome: $chrome)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, dragging: dragging)
+                              analysis: isCurrent ? analysis : nil, dragging: dragging, compactCard: compactCard)
             }
         }
     }
@@ -758,6 +805,7 @@ private struct ZoomableImage: View {
     var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
     var dragging = false
+    var compactCard = false
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
     @State private var playLive = false
@@ -817,7 +865,7 @@ private struct ZoomableImage: View {
                     Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                .padding(.trailing, 16).padding(.top, 120)
+                .padding(.trailing, compactCard ? 12 : 16).padding(.top, compactCard ? 12 : 120)
                 .accessibilityLabel(String(localized: "Räumliche Szene"))
             }
         }
