@@ -29,10 +29,26 @@ struct AlbumOverlayRequest: Identifiable {
     let source: AlbumCardSource?
 }
 
-/// 记录 2 列相簿网格中每张圆角卡片的实时窗口坐标，供查看器飞入/飞回任意第 N 张卡片使用。
-@MainActor @Observable
+/// 记录 2 列相簿网格中每张圆角卡片的实时窗口坐标（非 @Observable，滚动期间零重绘）。
+@MainActor
 final class SharedAlbumFrames {
     var frames: [String: CGRect] = [:]
+}
+
+/// 非 @Observable 滚动偏移与顶部 3 张缓存，避免滚动每一帧触发覆盖层重绘。
+@MainActor
+final class ScrollOffsetBox {
+    var y: CGFloat = 0
+}
+
+@MainActor
+final class TopAssetsBox {
+    var items: [Asset] = []
+}
+
+@MainActor
+final class CardRectBox {
+    var rects: [Int: CGRect] = [:]
 }
 
 /// 传递给 `ViewerView` 的相簿上下文（浮空圆角卡片、上传者顶栏、居中缩略图条、Save/移出底栏）。
@@ -158,7 +174,7 @@ struct SharedAlbumCard: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     @State private var previews: [String] = []
-    @State private var slotRects: [Int: CGRect] = [:]
+    @State private var rectBox = CardRectBox()
 
     private var order: String { album.order ?? "desc" }
     private var cardBg: Color {
@@ -218,14 +234,11 @@ struct SharedAlbumCard: View {
         )
         .shadow(color: .black.opacity(scheme == .dark ? 0.24 : 0.05), radius: 10, x: 0, y: 4)
         .contentShape(RoundedRectangle(cornerRadius: fullWidth ? 28 : 24, style: .continuous))
-        .onChange(of: slotRects) { _, rects in
-            publishSource(displayIDs: displayIDs, rects: rects)
-        }
         .onChange(of: previews) { _, _ in
             let ids = mappedIDs(previews.isEmpty
                 ? SharedAlbumPreviewCache.shared.ids(for: album.id, fallback: album.albumThumbnailAssetId, order: order)
                 : previews)
-            publishSource(displayIDs: ids, rects: slotRects)
+            publishSource(displayIDs: ids, rects: rectBox.rects)
         }
         .task(id: "\(album.id)-\(order)") {
             await SharedAlbumPreviewCache.shared.loadIfNeeded(albumID: album.id, order: order)
@@ -285,7 +298,8 @@ struct SharedAlbumCard: View {
                             proxy.frame(in: .global)
                         } action: { rect in
                             if rect.width > 1, !isFlyingThis {
-                                slotRects[i] = rect
+                                rectBox.rects[i] = rect
+                                publishSource(displayIDs: orderedIDs, rects: rectBox.rects)
                             }
                         }
                         .rotationEffect(.degrees(s.angle))
@@ -319,8 +333,8 @@ struct AlbumDetailOverlay: View {
     @State private var liveHiddenTopCount = 0        // 飞行中隐藏网格前 3 张避免重影
     @State private var heroSlots: [(slot: AlbumCardSlot, image: UIImage?, targetRect: CGRect)] = []
     @State private var gridFrames = SharedAlbumFrames()
-    @State private var gridScrollOffset: CGFloat = 0
-    @State private var currentTopAssets: [Asset] = []
+    @State private var scrollBox = ScrollOffsetBox()
+    @State private var topAssetsBox = TopAssetsBox()
     @State private var swipeProgress: CGFloat = 0
 
     var body: some View {
@@ -349,29 +363,26 @@ struct AlbumDetailOverlay: View {
                 externalFrames: gridFrames,
                 hiddenTopCount: liveHiddenTopCount,
                 headerOpacity: contentOpacity,
-                onScrollOffsetChange: { gridScrollOffset = $0 },
-                onTopAssetsChange: { currentTopAssets = $0 },
+                onScrollOffsetChange: { scrollBox.y = $0 },
+                onTopAssetsChange: { topAssetsBox.items = $0 },
                 onClose: { beginClose() }
             )
             .opacity(contentOpacity)
             .offset(y: contentOffsetY)
             .offset(x: swipeProgress * 56)
 
-            // 飞行中的 3 张扇形/网格英雄卡片
+            // 飞行中的 3 张扇形/网格英雄卡片（固定目标尺寸 + 纯 GPU scaleEffect/offset/rotationEffect）
             if isFlying {
                 ForEach(Array(heroSlots.enumerated()), id: \.offset) { _, item in
                     let t = flightProgress
                     let start = item.slot.rect
                     let end = item.targetRect
-                    let w = start.width + (end.width - start.width) * t
-                    let h = start.height + (end.height - start.height) * t
-                    let mx = start.midX + (end.midX - start.midX) * t
-                    let my = start.midY + (end.midY - start.midY) * t
+                    let startScale = max(0.2, start.width / max(1, end.width))
+                    let scale = startScale + (1 - startScale) * t
+                    let dx = (start.midX - end.midX) * (1 - t)
+                    let dy = (start.midY - end.midY) * (1 - t)
                     let angle = item.slot.angle * Double(1 - t)
-                    let corner = AlbumGridMetrics.cardThumbCornerRadius
-                        + (AlbumGridMetrics.tileCornerRadius - AlbumGridMetrics.cardThumbCornerRadius) * t
                     let borderOpacity = Double(max(0, 1 - t * 1.4))
-                    let shadowOpacity = 0.16 * Double(1 - t * 0.7)
 
                     Group {
                         if let img = item.image {
@@ -382,15 +393,16 @@ struct AlbumDetailOverlay: View {
                             AssetThumb(id: item.slot.assetID, size: .thumbnail)
                         }
                     }
-                    .frame(width: max(1, w), height: max(1, h))
-                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                    .frame(width: max(1, end.width), height: max(1, end.height))
+                    .clipShape(RoundedRectangle(cornerRadius: AlbumGridMetrics.tileCornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .stroke(Color.white.opacity(0.92 * borderOpacity), lineWidth: 1.5)
+                        RoundedRectangle(cornerRadius: AlbumGridMetrics.tileCornerRadius, style: .continuous)
+                            .stroke(Color.white.opacity(0.92 * borderOpacity), lineWidth: 2)
                     )
-                    .shadow(color: .black.opacity(shadowOpacity), radius: 8, x: 0, y: 4)
                     .rotationEffect(.degrees(angle))
-                    .position(x: mx, y: my)
+                    .scaleEffect(scale)
+                    .position(x: end.midX, y: end.midY)
+                    .offset(x: dx, y: dy)
                     .zIndex(item.slot.zIndex + 10)
                     .allowsHitTesting(false)
                 }
@@ -464,7 +476,7 @@ struct AlbumDetailOverlay: View {
         app.viewer = nil
 
         let source = app.albumCardSources[request.ref.id] ?? request.source
-        let canFlyBack = !reduceMotion && gridScrollOffset < 180 && source != nil && !(source?.slots.isEmpty ?? true)
+        let canFlyBack = !reduceMotion && scrollBox.y < 180 && source != nil && !(source?.slots.isEmpty ?? true)
 
         guard canFlyBack, let source else {
             withAnimation(.easeOut(duration: 0.20)) {
@@ -478,7 +490,7 @@ struct AlbumDetailOverlay: View {
 
         // 优先使用真实测量到的网格坐标，若尚未加载则用共享几何公式兜底
         heroSlots = source.slots.enumerated().map { idx, slot in
-            let assetID = currentTopAssets.indices.contains(idx) ? currentTopAssets[idx].id : slot.assetID
+            let assetID = topAssetsBox.items.indices.contains(idx) ? topAssetsBox.items[idx].id : slot.assetID
             let cached = ImageCache.shared.get("\(assetID)-preview")
                 ?? ImageCache.shared.get("\(assetID)-thumbnail")
             let currentRect = gridFrames.frames[assetID]
@@ -530,6 +542,7 @@ struct SharedAlbumView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var info: AlbumDTO?
     @State private var assets: [Asset]?
+    @State private var sortedAssets: [Asset] = []
     @State private var loadingRest = false
     @State private var loadGeneration = 0
     @State private var localFrames = SharedAlbumFrames()
@@ -551,8 +564,10 @@ struct SharedAlbumView: View {
         return []
     }
     private var ascending: Bool { ((info ?? initialInfo)?.order ?? "desc") == "asc" }
-    private var sorted: [Asset] {
-        (assets ?? []).sorted { ascending ? $0.date < $1.date : $0.date > $1.date }
+    private func rebuildSorted() {
+        let asc = ascending
+        sortedAssets = (assets ?? []).sorted { asc ? $0.date < $1.date : $0.date > $1.date }
+        onTopAssetsChange?(Array(sortedAssets.prefix(3)))
     }
     private var countText: String {
         let n = (loadingRest ? (info ?? initialInfo)?.assetCount : nil) ?? assets?.count ?? 0
@@ -560,7 +575,7 @@ struct SharedAlbumView: View {
     }
 
     var body: some View {
-        let list = sorted
+        let list = sortedAssets
         NavigationStack {
             ZStack(alignment: .bottomTrailing) {
                 // 不画背景色，由 AlbumDetailOverlay 统一控制淡入/淡出透明度
@@ -634,7 +649,11 @@ struct SharedAlbumView: View {
                                         Button(String(localized: "Aus Album entfernen"), systemImage: "minus.circle", role: .destructive) {
                                             Task {
                                                 await AlbumActions.remove(ref.id, [a.id])
-                                                withAnimation(.snappy) { assets?.removeAll { $0.id == a.id } }
+                                                withAnimation(.snappy) {
+                                                    assets?.removeAll { $0.id == a.id }
+                                                    sortedAssets.removeAll { $0.id == a.id }
+                                                }
+                                                onTopAssetsChange?(Array(sortedAssets.prefix(3)))
                                                 SharedAlbumPreviewCache.shared.invalidate(ref.id)
                                                 app.toast(String(localized: "Aus Album entfernt"))
                                             }
@@ -688,9 +707,7 @@ struct SharedAlbumView: View {
             .navigationDestination(isPresented: $showMap) { MapScreen(markers: markers) }
         }
         .task { await load() }
-        .onChange(of: sorted.prefix(3).map(\.id)) { _, _ in
-            onTopAssetsChange?(Array(sorted.prefix(3)))
-        }
+        .onChange(of: info?.order) { _, _ in rebuildSorted() }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in
             SharedAlbumPreviewCache.shared.invalidate(ref.id)
             Task { await load() }
@@ -838,7 +855,11 @@ struct SharedAlbumView: View {
             viewerCornerRadius: AlbumGridMetrics.viewerCornerRadius,
             frameForID: { id in frames.frames[id] },
             onRemoveFromAlbum: { id in
-                withAnimation(.snappy) { assets?.removeAll { $0.id == id } }
+                withAnimation(.snappy) {
+                    assets?.removeAll { $0.id == id }
+                    sortedAssets.removeAll { $0.id == id }
+                }
+                onTopAssetsChange?(Array(sortedAssets.prefix(3)))
                 SharedAlbumPreviewCache.shared.invalidate(ref.id)
             }
         )
@@ -865,11 +886,11 @@ struct SharedAlbumView: View {
             ) { page in
                 guard gen == loadGeneration else { return }
                 fresh += page.map(\.asset)
-                if assets == nil || shown { assets = fresh; shown = true }
+                if assets == nil || shown { assets = fresh; rebuildSorted(); shown = true }
             }
-            if gen == loadGeneration { assets = fresh }
+            if gen == loadGeneration { assets = fresh; rebuildSorted() }
         } catch {
-            if gen == loadGeneration, assets == nil { assets = [] }
+            if gen == loadGeneration, assets == nil { assets = []; sortedAssets = [] }
         }
     }
 }
@@ -891,12 +912,13 @@ struct PotluckStrip: View {
                             withAnimation(.snappy(duration: 0.22)) { selection = a.id }
                         } label: {
                             AssetThumb(id: a.id, size: .thumbnail)
-                                .frame(width: active ? 42 : 36, height: active ? 42 : 36)
-                                .clipShape(RoundedRectangle(cornerRadius: active ? 10 : 8, style: .continuous))
+                                .frame(width: 42, height: 42)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: active ? 10 : 8, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .stroke(Color.white, lineWidth: active ? 2 : 0)
                                 )
+                                .scaleEffect(active ? 1.0 : 0.84)
                                 .opacity(active ? 1 : 0.55)
                         }
                         .buttonStyle(.plain)

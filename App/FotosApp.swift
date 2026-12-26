@@ -199,9 +199,9 @@ final class AppModel {
     /// welches Raster das Foto geöffnet hat (nur dieses meldet beim Weiterwischen den neuen Kachel-Rahmen)
     var zoomOwner: String?
 
-    /// RootView 级 Potluck 相簿覆盖层与 3 图扇形封面坐标缓存
+    /// RootView 级 Potluck 相簿覆盖层与 3 图扇形封面坐标缓存（非 @Observable，避免滚动时触发全树刷新）
     var albumOverlay: AlbumOverlayRequest?
-    var albumCardSources: [String: AlbumCardSource] = [:]
+    @ObservationIgnored var albumCardSources: [String: AlbumCardSource] = [:]
     var flyingAlbumID: String?
 
     func openAlbum(_ ref: AlbumRef, info: AlbumDTO? = nil) {

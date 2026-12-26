@@ -34,6 +34,7 @@ struct AnalysisOverlay: UIViewRepresentable {
     let analysis: ImageAnalysis?
     let chrome: Bool
     let lookUp: Bool
+    var compactCard: Bool = false
 
     func makeUIView(context: Context) -> UIView {
         let v = UIView()
@@ -49,9 +50,11 @@ struct AnalysisOverlay: UIViewRepresentable {
         guard let i = context.coordinator.interaction else { return }
         if i.analysis !== analysis { i.analysis = analysis }
         i.preferredInteractionTypes = lookUp ? [.visualLookUp] : .automatic
-        // Live-Text-Knopf unten rechts nur mit den Leisten, und über der Leiste der App
+        // 全屏视图避开底部工具栏；紧凑圆角浮空卡片贴合右下角，与右上角 3D 按钮彻底分离
         i.isSupplementaryInterfaceHidden = !chrome
-        i.supplementaryInterfaceContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: 150, right: 6)
+        i.supplementaryInterfaceContentInsets = compactCard
+            ? UIEdgeInsets(top: 0, left: 0, bottom: 10, right: 10)
+            : UIEdgeInsets(top: 0, left: 0, bottom: 150, right: 6)
     }
 
     func makeCoordinator() -> Coord { Coord() }

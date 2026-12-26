@@ -44,8 +44,6 @@ struct ViewerView: View {
     /// Deckkraft von Foto und Leisten (ohne Kachel: Ein-/Ausblenden statt Flug)
     @State private var shown: Double = 0
     let sharedContext: SharedViewerContext?
-    @State private var savedIDs: Set<String> = []
-    @State private var savingID: String?
     @State private var confirmRemoveFromAlbum: Asset?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -490,53 +488,19 @@ struct ViewerView: View {
         else { normalBar(a) }
     }
 
-    /// 共享相册查看器底栏（Potluck 风格精简版）：仅保留 Save → Saved 胶囊 + 红色移出按钮，无表情/点赞。
+    /// 相簿查看器底栏：按需精简，仅保留红色移出相簿按钮（无点赞/保存按钮）。
     private func sharedAlbumBar(_ a: Asset) -> some View {
-        let isSaved = savedIDs.contains(a.id)
-        let isSaving = savingID == a.id
-        return HStack(spacing: 14) {
-            Button {
-                guard !isSaved, savingID == nil else { return }
-                savingID = a.id
-                Task {
-                    let ok = await SharedAlbumSave.save(a, app: app)
-                    if ok {
-                        withAnimation(.snappy) { _ = savedIDs.insert(a.id) }
-                    }
-                    savingID = nil
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if isSaving {
-                        ProgressView().controlSize(.small).tint(.black)
-                    } else {
-                        Image(systemName: isSaved ? "checkmark" : "square.and.arrow.down")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    Text(isSaved ? String(localized: "已保存") : String(localized: "保存"))
-                        .font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(isSaved ? Color.white : Color.black)
-                .padding(.horizontal, 26)
-                .frame(height: 50)
-                .background(Capsule().fill(isSaved ? Color(white: 0.24) : Color.white))
-            }
-            .buttonStyle(.plain)
-            .disabled(isSaving)
-            .accessibilityLabel(isSaved ? String(localized: "已保存") : String(localized: "保存到相册"))
-
-            Button(role: .destructive) {
-                confirmRemoveFromAlbum = a
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(.red)
-                    .frame(width: 50, height: 50)
-                    .contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(String(localized: "从共享相册移出"))
+        Button(role: .destructive) {
+            confirmRemoveFromAlbum = a
+        } label: {
+            Image(systemName: "trash")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.red)
+                .frame(width: 50, height: 50)
+                .contentShape(.rect)
         }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(String(localized: "从共享相册移出"))
         .padding(.bottom, 8)
     }
 
@@ -885,7 +849,7 @@ private struct ZoomableImage: View {
                     .transition(.opacity)
             }
             if let analysis, PhotoAnalysis.supported, !playLive, live != .loop, live != .bounce {
-                AnalysisOverlay(analysis: analysis.analysis(asset.id), chrome: chrome, lookUp: analysis.lookUp)
+                AnalysisOverlay(analysis: analysis.analysis(asset.id), chrome: chrome, lookUp: analysis.lookUp, compactCard: compactCard)
             }
             if let v = asset.livePhotoVideoId {
                 switch live {
