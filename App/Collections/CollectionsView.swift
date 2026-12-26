@@ -135,7 +135,22 @@ struct CollectionsView: View {
             .collapseTabsOnScroll()
             .background(Color.appBackground)
             .overlay(alignment: .top) {
-                header.padding(.bottom, 26).background(alignment: .top) { TopBlur() }
+                header
+                    .padding(.bottom, 16)
+                    .background(alignment: .top) {
+                        LinearGradient(
+                            colors: [
+                                Color.appBackground,
+                                Color.appBackground.opacity(0.95),
+                                Color.appBackground.opacity(0.75),
+                                .clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                    }
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: CollectionRoute.self) { r in

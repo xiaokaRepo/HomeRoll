@@ -33,13 +33,15 @@ struct RootView: View {
         }
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) {
-            Group {
-                if app.selecting { SelectionBar() } else { BottomBar() }
+            if !app.showSearch && app.viewer == nil {
+                Group {
+                    if app.selecting { SelectionBar() } else { BottomBar() }
+                }
+                // iPad: Leiste nicht über die ganze Breite ziehen (GitHub #47)
+                .frame(maxWidth: 600)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 4)
             }
-            // iPad: Leiste nicht über die ganze Breite ziehen (GitHub #47)
-            .frame(maxWidth: 600)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 4)
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)

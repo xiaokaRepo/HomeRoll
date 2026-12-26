@@ -419,14 +419,16 @@ struct TopBlur: View {
     var body: some View {
         LinearGradient(
             colors: [
-                Color.appBackground.opacity(0.72 * opacity),
-                Color.appBackground.opacity(0.28 * opacity),
+                Color.appBackground.opacity(0.90 * opacity),
+                Color.appBackground.opacity(0.62 * opacity),
+                Color.appBackground.opacity(0.20 * opacity),
                 .clear
             ],
             startPoint: .top,
             endPoint: .bottom
         )
-        .frame(height: 120)
+        .frame(height: 145)
+        .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
 }

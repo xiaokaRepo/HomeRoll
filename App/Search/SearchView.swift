@@ -112,9 +112,11 @@ struct SearchView: View {
                 .safeAreaPadding(.bottom, 90)
                 if selecting { selectionBar } else { searchBar }
             }
+            .background(Color.appBackground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
+        .background(Color.appBackground.ignoresSafeArea())
         .actionSheets($sheet)
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() }.padding(.top, 56) }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }

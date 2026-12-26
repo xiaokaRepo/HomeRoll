@@ -443,6 +443,7 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     /// Wie `search`, gibt aber den Cursor für die nächste Seite zurück (nil = alles geholt) – für „Mehr laden“.
     @MainActor func searchPage(filter: [String: Any], size: Int, cursor start: String? = nil,
                                order: String = "desc") async throws -> (items: [AssetDTO], next: String?) {
+        let wantsTrash = filter["trashedAt"] != nil
         let filter = Self.visible(filter)
         var out: [AssetDTO] = []
         var cursor = start
@@ -451,7 +452,8 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
                                        "orderBy": ["field": "fileCreatedAt", "direction": order]]
             if let cursor { body["cursor"] = cursor }
             let r: SearchResponseDTO = try await request("search/metadata", method: "POST", body: json(body))
-            out += r.assets.items
+            let items = wantsTrash ? r.assets.items : r.assets.items.filter { $0.isTrashed != true }
+            out += items
             cursor = r.assets.nextCursor
         } while cursor != nil && out.count < size
         return (out, cursor)

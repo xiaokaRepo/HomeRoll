@@ -85,17 +85,17 @@ struct CollectionDetail: View {
     /// Person seitenweise: die ersten Fotos sofort zeigen, den Rest im Hintergrund anhängen (GitHub #70).
     /// Zuerst die Seite, die oben im Raster steht (neueste bzw. älteste).
     private func streamPerson(_ id: String) async {
-        Task { if let n = await ImmichClient.shared.personCount(id) { total = n } }
+        // 不预先展示 server people/statistics 的总数（Immich v4 统计含回收站，会在加载期间虚高）
         var first = true
         do {
             try await ImmichClient.shared.searchStream(filter: ["personIds": ["any": [id]]],
                                                        order: newestFirst ? "desc" : "asc") { page in
-                let add = page.map(\.asset)
+                let add = page.map(\.asset).filter { $0.trashedAt == nil }
                 if first { loaded = add; first = false } else { loaded?.append(contentsOf: add) }
             }
         } catch {}
         if loaded == nil { loaded = [] }
-        total = nil   // ab jetzt zählt die geladene Liste (Entfernen aktualisiert sie)
+        total = nil
     }
 
     private func load() async -> [Asset] {

@@ -65,8 +65,13 @@ final class GridCollectionView: UICollectionView {
         let n = numberOfItems(inSection: 0)
         guard n > 0 else { return }
         pending = nil
-        let pos: UICollectionView.ScrollPosition = anchor == .top ? .top : anchor == .bottom ? .bottom : .centeredVertically
-        scrollToItem(at: IndexPath(item: min(index, n - 1), section: 0), at: pos, animated: false)
+        if anchor == .bottom, index >= n - 1 {
+            let maxY = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+            contentOffset.y = maxY
+        } else {
+            let pos: UICollectionView.ScrollPosition = anchor == .top ? .top : anchor == .bottom ? .bottom : .centeredVertically
+            scrollToItem(at: IndexPath(item: min(index, n - 1), section: 0), at: pos, animated: false)
+        }
     }
 }
 
@@ -852,7 +857,7 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         func topIndex() -> Int? {
-            guard let v = view else { return nil }
+            guard let v = view, v.pending == nil else { return nil }
             // Reihe direkt unter der Überschrift (≈ 120 pt ab Oberkante, unabhängig vom oberen Abstand)
             let y = v.contentOffset.y + 120
             return v.indexPathForItem(at: CGPoint(x: 4, y: y))?.item
